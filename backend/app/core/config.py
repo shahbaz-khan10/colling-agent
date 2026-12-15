@@ -89,6 +89,44 @@ class Settings(BaseSettings):
     ai_company_name: str = Field(default="", max_length=100)
     ai_english_variant: Literal["american", "british"] = "american"
 
+    # --- Speech-to-text (Phase 3) ----------------------------------------------
+    stt_provider: Literal["faster_whisper"] = "faster_whisper"
+    # A faster-whisper size name (tiny, base, small, medium, large-v3, small.en, ...),
+    # a Hugging Face repo id with a CTranslate2 model, or a local model directory.
+    stt_model: str = Field(default="small", min_length=1)
+    stt_device: Literal["auto", "cpu", "cuda"] = "auto"
+    stt_compute_type: Literal[
+        "default", "auto", "int8", "int8_float16", "int8_float32", "int8_bfloat16",
+        "int16", "float16", "bfloat16", "float32",
+    ] = "int8"
+    # "auto" = detect the spoken language; otherwise an ISO code such as "en".
+    stt_language: str = Field(default="en", min_length=2, max_length=8)
+    stt_beam_size: int = Field(default=5, ge=1, le=10)
+    stt_vad_filter: bool = True
+    # Where models are stored and looked up. Relative paths are resolved from
+    # the repository root. Models are only downloaded by an explicit command.
+    stt_model_dir: str = "models/stt"
+    stt_cpu_threads: int = Field(default=0, ge=0, le=64)
+    stt_max_file_mb: float = Field(default=25.0, gt=0, le=500)
+    stt_max_duration_seconds: float = Field(default=600.0, gt=0, le=7200)
+    # Transcriptions running at the same time (each uses CPU/GPU memory).
+    stt_max_concurrency: int = Field(default=1, ge=1, le=8)
+    # Load the model at startup if it is already downloaded (never downloads).
+    stt_preload_model: bool = True
+
+    @field_validator("stt_language")
+    @classmethod
+    def _validate_stt_language(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value != "auto" and not value.isalpha():
+            raise ValueError('must be "auto" or a language code such as "en"')
+        return value
+
+    @property
+    def stt_model_path(self) -> Path:
+        path = Path(self.stt_model_dir)
+        return path if path.is_absolute() else _REPO_ROOT / path
+
     @field_validator("ollama_base_url")
     @classmethod
     def _validate_ollama_url(cls, value: str) -> str:

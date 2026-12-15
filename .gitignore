@@ -26,3 +26,10 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Downloaded speech models (python -m app.stt.download)
+models/
+
+# Playwright output
+test-results/
+playwright-report/

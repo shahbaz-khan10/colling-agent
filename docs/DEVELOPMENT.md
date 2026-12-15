@@ -73,6 +73,18 @@ cd frontend && npm run check
   `tests/test_ollama_integration.py` (marked `ollama`, skipped when the model
   is not available).
 
+## Speech-to-text conventions
+
+- Routes call `STTService`, never a provider directly. New engines implement
+  `STTProvider` (`app/stt/providers/base.py`).
+- Provider errors are `STTError` subclasses with a client-safe `message`.
+  Audio validation errors are `AppError` subclasses in `app/stt/audio.py`.
+- Never download models from application code. Only `python -m app.stt.download` does.
+- Never trust the file name: the format comes from `sniff_format()`. Anything
+  written to disk must go through `store_upload()` so it is deleted.
+- Use `tests/stt_fakes.py::FakeSTTProvider` and `make_wav()` for API tests.
+  Real-model checks go in `tests/test_stt_integration.py` (marker `stt`).
+
 ## Frontend conventions
 
 - TypeScript strict mode. Shared types live in `src/types/`.
@@ -91,10 +103,12 @@ cd frontend && npm run check
 | Backend, all | `pytest` | PostgreSQL at `DATABASE_URL`, migrations applied |
 | Backend, no DB | `pytest -m "not db"` | nothing (real-model tests skip without Ollama) |
 | Backend, real model | `pytest -m ollama` | Ollama running with `OLLAMA_MODEL` installed |
+| Backend, real speech model | `pytest -m stt` | `STT_MODEL` downloaded (`python -m app.stt.download`) |
 | Frontend | `npm run check` (tsc + `next build`) | Node 20.9+ |
+| Frontend, browser | `npm run test:e2e` | frontend running at `E2E_BASE_URL`, Google Chrome installed |
 
 `tests/conftest.py` sets `APP_ENV=test` and a test `SECRET_KEY` when they
-are not already set, and turns off model preloading. `test_database.py`
+are not already set, and turns off model preloading (LLM and STT). `test_database.py`
 runs inside a transaction that is rolled back. The AI API tests write through
 the real store and delete the conversations they created when they finish.
 They use the development database, so run them against a disposable database

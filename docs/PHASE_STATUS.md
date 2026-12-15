@@ -3,11 +3,107 @@
 | Phase | Scope | Status |
 | ----- | ----- | ------ |
 | 1 | Project foundation | Complete (2026-12-15) |
-| 2 | Open-source AI brain & conversation intelligence | **Complete (2026-12-15)** |
-| 3+ | Not started | — |
+| 2 | Open-source AI brain & conversation intelligence | Complete (2026-12-15) |
+| 3 | Speech-to-text (STT) engine | **Complete (2026-12-15)** |
+| 4+ | Not started | — |
 
 Verified on Windows 10, Docker 29.9.3 / Compose v5.7.0, Python 3.12.10,
 Node 26.13.1, Ollama 0.40.22, NVIDIA RTX 3050 (8 GB). Branch `calling_agent`.
+
+---
+
+## Phase 3 — Speech-to-text
+
+### Note on the specification
+
+The pasted specification ended in the middle of §12 ("Provide a final report
+containing: Files created. Files…"). Sections 1–12.7 were implemented in full.
+
+### Completed
+
+- `app/stt/`: an `STTProvider` interface, a faster-whisper provider (CPU, or
+  NVIDIA GPU with automatic CPU fallback), upload validation, an
+  `STTService` use-case and a model download CLI.
+- Endpoints: `POST /api/v1/stt/transcribe` (with an optional Phase 2 AI
+  reply in the same conversation), `GET /api/v1/stt/health` and
+  `GET /api/v1/stt/models`.
+- Model availability is verified on disk only. Nothing is downloaded at
+  startup or on request.
+- Upload safety:
+  - format detected from content;
+  - extension allow-list;
+  - size limit enforced both before reading (`Content-Length`) and while streaming;
+  - duration limit;
+  - private temp files deleted in `finally`.
+- Streaming contract prepared but not implemented: `AudioChunk`,
+  `PartialTranscript`, `FinalTranscript`, `StreamingSession`.
+- Frontend:
+  - a **Speech to Text** page (upload, formats, language, loading/success/error,
+    timings, segments with unclear parts marked, send to AI conversation);
+  - a dashboard status row for speech-to-text;
+  - a navigation item.
+- Docker: the backend reads models from `./models/stt` and runs STT on CPU.
+- Optional GPU: `requirements-gpu.txt` (pip-installed cuBLAS/cuDNN, found automatically).
+
+### Tests executed and results
+
+| Check | Result |
+| ----- | ------ |
+| Backend `pytest` (real PostgreSQL, real Ollama, real Whisper `small`) | **156 passed** (87 Phase 1–2 + 69 Phase 3) |
+| `pytest -m "not db and not ollama and not stt"` | 123 passed |
+| `pytest -m stt` (real model) | 3 passed |
+| `alembic check` | no changes (Phase 3 adds no tables) |
+| Frontend `npm run check` (tsc + build, 15 pages) | passed |
+| Frontend `npm run test:e2e` (Playwright, desktop + mobile, mocked backend) | 12 passed |
+| Docker stack rebuilt, `/api/v1/stt/health` | 200, `ready: true`, model loaded on CPU |
+| Real upload of all six formats through Docker | all transcribed correctly |
+| Real UI run (desktop + mobile), unmocked | transcript, timings and AI reply shown; no console errors |
+| Temp-file leak check (host and container) | 0 files left after tests and real requests |
+| Secret scan of changed/new files | 0 hits |
+
+The mocked tests prove validation and wiring, **not** transcription accuracy.
+The real-model checks used a clear synthetic voice (Windows SAPI, US English);
+that says nothing about phone-quality audio, accents or noise.
+
+### Measured (12 s clear English clip, model `small`, int8)
+
+| Where | Processing time |
+| ----- | --------------- |
+| Host CPU | ~1.5–1.8 s |
+| Host GPU (RTX 3050, pip CUDA libraries) | ~0.6 s |
+| Docker (CPU) | ~1.5–1.7 s |
+
+Model load takes about 1–2.5 s. GPU memory was 7.2 / 8 GB with Ollama's
+4B model also loaded.
+
+### Bugs found and fixed during validation
+
+- faster-whisper 1.2.1 calls `av.open(..., metadata_errors=...)`, which PyAV
+  19 no longer accepts, so every transcription failed. The app now decodes
+  audio with PyAV itself and passes samples to the model.
+- With `STT_DEVICE=auto`, a missing `cublas64_12.dll` only fails at the
+  first inference. A load-time warm-up now detects it and falls back to CPU.
+- The dashboard's conversation picker showed "2 msgs" truncated to "2 ms" on
+  mobile. The count now comes first.
+
+### Known limitations
+
+- Whole-file transcription only. No real-time streaming and no telephone audio yet.
+- Accuracy has not been measured on real call recordings, accents or noisy audio.
+- Whisper can still output text for unclear sound. Low-confidence segments
+  are flagged, not removed.
+- STT in Docker is CPU-only (no CUDA in the image).
+- One model per backend process. Requests beyond `STT_MAX_CONCURRENCY` wait
+  (up to 120 s, then `503 stt_busy`).
+- The multipart form parser buffers parts over 1 MB to a temp file (Starlette
+  behaviour) in addition to the app's own temp file. Both are removed after
+  the request.
+
+### Next phase dependencies
+
+- Live calls: implement `STTProvider.open_stream()` and feed
+  `FinalTranscript.text` into `ConversationService.chat_stream()`.
+- TTS: consume the sentence deltas of `chat_stream()`.
 
 ---
 

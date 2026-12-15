@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.runtime import register_ai_exception_handlers, start_runtime
+from app.stt.runtime import add_upload_limit, register_stt_exception_handlers, start_stt_runtime
 from app.api.v1.endpoints.health import health as health_endpoint
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
@@ -37,9 +38,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
         ai_runtime = await start_runtime(app, settings)
+        stt_runtime = await start_stt_runtime(app, settings)
         try:
             yield
         finally:
+            await stt_runtime.aclose()
             await ai_runtime.aclose()
             dispose_engine()
             logger.info("Application stopped")
@@ -62,11 +65,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
         expose_headers=[REQUEST_ID_HEADER],
     )
+    add_upload_limit(app, settings)
     # Added last so it is the outermost middleware and wraps everything.
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)
     register_ai_exception_handlers(app)
+    register_stt_exception_handlers(app)
 
     # Unversioned probe for orchestrators; same payload as /api/v1/health.
     app.add_api_route(

@@ -1,0 +1,33 @@
+from app.stt.providers.base import (
+    AudioChunk,
+    FinalTranscript,
+    PartialTranscript,
+    Segment,
+    STTBusyError,
+    STTError,
+    STTModelLoadError,
+    STTModelNotAvailableError,
+    STTModelStatus,
+    STTProvider,
+    STTTranscriptionError,
+    StreamingSession,
+    TranscriptionOptions,
+    TranscriptionResult,
+)
+
+__all__ = [
+    "AudioChunk",
+    "FinalTranscript",
+    "PartialTranscript",
+    "STTBusyError",
+    "STTError",
+    "STTModelLoadError",
+    "STTModelNotAvailableError",
+    "STTModelStatus",
+    "STTProvider",
+    "STTTranscriptionError",
+    "Segment",
+    "StreamingSession",
+    "TranscriptionOptions",
+    "TranscriptionResult",
+]

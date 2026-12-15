@@ -23,6 +23,8 @@ export interface StatusReport {
   database: ComponentStatus;
   /** AI model server + configured model (GET /api/v1/ai/health). */
   ai: ComponentStatus & { model: string | null };
+  /** Speech-to-text model (GET /api/v1/stt/health). */
+  stt: ComponentStatus & { model: string | null; device: string | null };
   system: SystemInfo | null;
   checkedAt: string;
 }

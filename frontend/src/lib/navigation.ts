@@ -22,6 +22,12 @@ export const NAV_ITEMS: NavItem[] = [
     description: "Talk to the AI brain directly to test its answers.",
   },
   {
+    label: "Speech to Text",
+    href: "/speech",
+    icon: "mic",
+    description: "Transcribe audio files with the local speech model.",
+  },
+  {
     label: "AI Agents",
     href: "/agents",
     icon: "bot",
@@ -78,7 +84,7 @@ export const NAV_ITEMS: NavItem[] = [
 ];
 
 /** Routes that have their own page (not the generic placeholder). */
-const BUILT_ROUTES = new Set(["/", "/playground"]);
+const BUILT_ROUTES = new Set(["/", "/playground", "/speech"]);
 
 /** Modules that are still placeholders for later phases. */
 export const MODULE_ITEMS = NAV_ITEMS.filter((item) => !BUILT_ROUTES.has(item.href));

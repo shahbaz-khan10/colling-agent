@@ -9,5 +9,6 @@ addopts = "-ra --strict-markers"
 markers = [
     "db: needs a reachable PostgreSQL database with migrations applied",
     "ollama: needs a running Ollama with OLLAMA_MODEL installed (skipped otherwise)",
+    "stt: needs the STT_MODEL speech model downloaded (skipped otherwise)",
 ]
 filterwarnings = ["error::DeprecationWarning:app.*"]

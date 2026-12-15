@@ -86,6 +86,12 @@ export function StatusPanel() {
             status={report?.ai}
             loading={loading}
           />
+          <ServiceRow
+            name="Speech-to-text"
+            detail={`faster-whisper · ${report?.stt.model ?? "configured model"}${report?.stt.device ? ` · ${report.stt.device}` : ""}`}
+            status={report?.stt}
+            loading={loading}
+          />
         </div>
         {report && (
           <p className="mt-4 text-xs text-slate-400">

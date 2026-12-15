@@ -2,18 +2,21 @@
 
 An open-source, self-hosted platform for an AI outbound sales calling agent.
 
-**Current state: Phase 2 (AI brain).** The platform has a FastAPI backend,
-PostgreSQL with migrations, a Next.js dashboard, and a local LLM "brain"
-served by Ollama. The brain keeps per-conversation memory, writes short
+**Current state: Phase 3 (speech-to-text).** The platform has a FastAPI
+backend, PostgreSQL with migrations, a Next.js dashboard, a local LLM
+"brain" served by Ollama, and a local speech-to-text engine
+(faster-whisper). The brain keeps per-conversation memory, writes short
 replies suited to phone calls, and refuses to invent prices or product
-details. You can try it in the **AI Playground**. Speech, telephony, product
-knowledge (RAG) and sales flows come in later phases. See
-[docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
+details. Audio files can be transcribed and, optionally, answered by the
+brain. Try them in the **AI Playground** and **Speech to Text** pages.
+Voice output (TTS), telephony, real-time calls, product knowledge (RAG) and
+sales flows come in later phases. See [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
 
 ## Contents
 
 - [Architecture](#architecture)
 - [AI brain (Ollama)](#ai-brain-ollama)
+- [Speech-to-text (faster-whisper)](#speech-to-text-faster-whisper)
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Environment configuration](#environment-configuration)
@@ -123,10 +126,169 @@ or that offers a discount or claims an action, is replaced with a standard
 
 **Try it:** open the dashboard → **AI Playground**.
 
+## Speech-to-text (faster-whisper)
+
+Audio is transcribed locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+(Whisper models running on CTranslate2). No cloud API is used.
+
+```
+upload ─► size/format check ─► temp file ─► decode check + duration limit ─► Whisper (CPU or GPU)
+                                                                        │
+                                       optional: transcript ─► Phase 2 AI brain (same memory, prompts, guardrails)
+```
+
+The code lives in `backend/app/stt/`. Routes only parse the request; the
+work is in `STTService`, behind an `STTProvider` interface. A future
+provider (another engine, or a streaming one for live calls) plugs in there.
+The interface already defines `AudioChunk`, `PartialTranscript`,
+`FinalTranscript` and `StreamingSession` for real-time transcription. No
+provider implements streaming yet.
+
+### 1. Download a model (once)
+
+The app **never downloads models by itself**. Until a model is on disk,
+`GET /api/v1/stt/health` answers `503` with the command to run.
+
+```bash
+cd backend
+python -m app.stt.download            # the model in STT_MODEL (default: small)
+python -m app.stt.download small.en   # or any name from: python -m app.stt.download --list
+```
+
+Models are stored in `models/stt/` at the repository root (git-ignored).
+The Docker backend reads the same folder.
+
+| Model | Download | Notes |
+| ----- | -------- | ----- |
+| `tiny` / `tiny.en` | ~75 MB | Fastest, least accurate |
+| `base` / `base.en` | ~145 MB | |
+| `small` / `small.en` | ~465 MB | **Default.** Good accuracy on clear speech, fine on CPU |
+| `medium` / `medium.en` | ~1.5 GB | Better with accents and noise; slow on CPU |
+| `large-v3`, `large-v3-turbo`, `distil-large-v3` | 1.5–3 GB | Most accurate; use a GPU |
+
+`.en` models are English-only and somewhat more accurate for English.
+Multilingual models are needed for `STT_LANGUAGE=auto`.
+
+### 2. Configure
+
+| Variable | Default | Meaning |
+| -------- | ------- | ------- |
+| `STT_PROVIDER` | `faster_whisper` | Engine |
+| `STT_MODEL` | `small` | Model name (table above), a Hugging Face CTranslate2 repo id, or a local folder |
+| `STT_DEVICE` | `auto` | `auto` (GPU if its CUDA libraries load, otherwise CPU), `cpu`, `cuda` |
+| `STT_COMPUTE_TYPE` | `int8` | `int8` (smallest, CPU+GPU), `int8_float16` / `float16` (GPU), `float32` |
+| `STT_LANGUAGE` | `en` | Language code, or `auto` to detect |
+| `STT_BEAM_SIZE` | `5` | Higher = slightly more accurate, slower |
+| `STT_VAD_FILTER` | `true` | Skip silence/non-speech (Silero VAD); reduces made-up text in silent parts |
+| `STT_MODEL_DIR` | `models/stt` | Where models are stored (relative to the repo root) |
+| `STT_CPU_THREADS` | `0` | CPU threads (0 = automatic) |
+| `STT_MAX_FILE_MB` | `25` | Upload limit |
+| `STT_MAX_DURATION_SECONDS` | `600` | Audio length limit |
+| `STT_MAX_CONCURRENCY` | `1` | Transcriptions at the same time; more requests wait |
+| `STT_PRELOAD_MODEL` | `true` | Load the model at startup if it is already downloaded |
+
+### CPU setup
+
+Nothing extra: `pip install -r requirements.txt` includes faster-whisper,
+CTranslate2 and PyAV (which bundles FFmpeg, so no system FFmpeg is needed).
+Use `STT_COMPUTE_TYPE=int8`. Measured on this project's dev machine, the
+`small` model transcribed 12 s of clear speech in about 1.7 s on CPU.
+
+### NVIDIA GPU setup
+
+CTranslate2 needs the CUDA 12 **cuBLAS** and **cuDNN 9** libraries. Either
+install the CUDA 12 toolkit and cuDNN 9 system-wide, or install them into
+the virtualenv with pip (Windows and Linux, ~1.5 GB):
+
+```bash
+cd backend
+pip install -r requirements-gpu.txt
+```
+
+The backend finds the pip-installed libraries by itself. With
+`STT_DEVICE=auto`, it runs a short warm-up on the GPU at load time and falls
+back to CPU (with a log warning) if the libraries are missing. With
+`STT_DEVICE=cuda`, it refuses to fall back and reports the error. `GET
+/api/v1/stt/health` shows the device actually in use. Measured on an RTX 3050
+(8 GB), the same 12 s clip took about 0.6 s.
+
+The Whisper model and the Ollama model share GPU memory. With `small` (int8)
+and a 4B Ollama model, an 8 GB card was nearly full (7.2 GB). If you run out
+of memory, use `STT_DEVICE=cpu` or a smaller model.
+
+The Docker image has no CUDA libraries, so **STT runs on CPU inside Docker**.
+
+### Supported audio
+
+WAV, MP3, M4A/AAC (MP4 audio), FLAC, OGG (Vorbis/Opus) and WebM (Opus), up
+to `STT_MAX_FILE_MB` and `STT_MAX_DURATION_SECONDS`. The format is detected
+from the file's content, not its name. Uploads are streamed to a private
+temporary file, decoded only by FFmpeg (never executed) and deleted when the
+request ends. Empty, damaged, too long and unsupported files get a clear
+`4xx` error.
+
+### Use it
+
+```bash
+# transcription only
+curl -F "file=@call.mp3" http://localhost:8000/api/v1/stt/transcribe
+
+# transcription + AI reply, continuing a conversation
+curl -F "file=@call.wav" -F "ai_reply=true" \
+     -F "conversation_id=3f0c...-uuid" http://localhost:8000/api/v1/stt/transcribe
+```
+
+```json
+{
+  "transcription": {
+    "text": "Hello, I am calling about the wireless headphones you ordered last week.",
+    "no_speech": false, "has_low_confidence": false,
+    "language": "en", "language_probability": 1.0,
+    "audio_duration_s": 11.81, "speech_duration_s": 11.2,
+    "processing_ms": 1650.2, "total_ms": 1702.9,
+    "model": "small", "device": "cpu", "compute_type": "int8", "detected_format": "wav",
+    "segments": [{ "start": 0.0, "end": 4.6, "text": "Hello, I am calling about...", "avg_logprob": -0.12,
+                   "no_speech_prob": 0.01, "low_confidence": false }]
+  },
+  "ai_requested": true,
+  "ai_response": { "conversation_id": "…", "reply": { "content": "…" }, "…": "same shape as POST /api/v1/ai/chat" },
+  "ai_skipped_reason": null,
+  "ai_error": null
+}
+```
+
+Form fields: `file` (required), `language` (`en`, `auto`, …), `ai_reply`
+(`true`/`false`, default `false`), `conversation_id`, `mode`
+(`phone`/`chat`, new conversations only), `channel`. When `ai_reply=true`,
+the transcript is sent through the normal Phase 2 chat service, so it is
+stored in the same conversation with the same memory and guardrails. If the
+AI step fails, the transcript is still returned with `ai_error` set.
+Without speech, the AI is not called (`ai_skipped_reason: "no_speech"`).
+
+**Try it:** dashboard → **Speech to Text**.
+
+### Quality and limits
+
+- Accuracy depends on the model, the audio and the speaker. Whisper handles
+  American, British and many other English accents, natural pauses and
+  moderate background noise reasonably well. It is not perfect, and phone
+  audio (8 kHz) is harder than studio audio. Larger models do better.
+- Segments the model was unsure of are returned with `low_confidence: true`
+  (low average log-probability or high no-speech probability). The text is
+  kept as heard, not "corrected". `condition_on_previous_text` is off, so
+  one mistake does not repeat through long audio.
+- Whisper can still produce text for unclear audio or noise. Treat
+  low-confidence segments with care.
+- Files are transcribed as a whole. There is no live/streaming
+  transcription yet, and no telephone audio input.
+- One model is loaded per backend process. Concurrent requests queue behind
+  `STT_MAX_CONCURRENCY`.
+
 ## Prerequisites
 
 - **Docker** with Docker Compose v2 (`docker compose version`)
 - **Ollama** with at least one chat model installed (for the AI features)
+- A downloaded speech model for speech-to-text (`python -m app.stt.download`, see above)
 - For local development without Docker:
   - **Python 3.12+**
   - **Node.js 20.9+** and npm
@@ -282,13 +444,25 @@ pytest -m "not db and not ollama"  # pure unit tests only
 
 Most AI tests use a fake model provider. They are fast and give the same
 result every run. `tests/test_ollama_integration.py` calls the real model.
+STT tests likewise use a fake speech model (`tests/stt_fakes.py`). They test
+validation and wiring, not accuracy. `tests/test_stt_integration.py` (marker
+`stt`) runs the real Whisper model and is skipped if it is not downloaded:
 
-Frontend (type check + production build):
+```bash
+pytest -m stt                   # real speech model only
+pytest -m "not db and not ollama and not stt"  # pure unit tests only
+```
+
+Frontend (type check + production build, then browser tests):
 
 ```bash
 cd frontend
 npm run check
+npm run test:e2e                # needs the frontend running; E2E_BASE_URL defaults to http://localhost:3000
 ```
+
+The browser tests (`frontend/e2e/`) use Playwright with your installed
+Google Chrome and mock the backend, so they check UI states, not the models.
 
 Latest recorded results are in [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
 
@@ -357,6 +531,14 @@ Every error uses one shape and every response carries an `X-Request-ID` header:
 { "error": { "code": "not_found", "message": "Not Found", "request_id": "6a74e5db..." } }
 ```
 
+Speech-to-text:
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| POST | `/api/v1/stt/transcribe` | Transcribe an uploaded audio file (multipart); optional AI reply. `413` too large, `415` unsupported format, `422` empty/damaged/too long, `503` model not downloaded. |
+| GET | `/api/v1/stt/health` | Provider, model, whether it is downloaded and loaded, device, limits. `503` when not ready. |
+| GET | `/api/v1/stt/models` | Model names, the configured model and whether it is downloaded, supported formats, download command. |
+
 ## Troubleshooting
 
 **`Bind for 0.0.0.0:3000 failed: port is already allocated`.** Another
@@ -404,6 +586,20 @@ under a second on a mid-range GPU.
 **Connections are ~2 s slow on Windows.** `localhost` resolves to IPv6
 first. Use `127.0.0.1` in `DATABASE_URL` and `OLLAMA_BASE_URL`, as the
 defaults now do.
+
+**"Speech model '…' is not downloaded".** Run `python -m app.stt.download`
+in `backend/` (it uses `STT_MODEL`), then restart the backend or press
+refresh on the Speech to Text page. For Docker, the model must be in
+`./models/stt` on the host.
+
+**Speech runs on CPU although there is an NVIDIA GPU.** The backend log says
+`GPU unavailable for speech model, falling back to CPU` with the reason,
+usually `cublas64_12.dll` / `libcublas.so.12` not found. Install
+`requirements-gpu.txt` or the CUDA 12 + cuDNN 9 libraries. Inside Docker,
+STT always uses the CPU.
+
+**`CUDA out of memory` during transcription.** Ollama and Whisper share the
+GPU. Use `STT_DEVICE=cpu`, a smaller `STT_MODEL`, or a smaller Ollama model.
 
 **Scripts fail in the container with `/bin/sh^M`.** A shell script was
 checked out with Windows line endings. `.gitattributes` forces LF; run

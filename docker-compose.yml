@@ -67,6 +67,24 @@ services:
       AI_ASSISTANT_NAME: ${AI_ASSISTANT_NAME:-}
       AI_COMPANY_NAME: ${AI_COMPANY_NAME:-}
       AI_ENGLISH_VARIANT: ${AI_ENGLISH_VARIANT:-american}
+      # Speech-to-text. Models are read from ./models/stt on the host (download
+      # them first, see README); the container never downloads on its own.
+      # This image has no CUDA libraries, so STT runs on CPU inside Docker.
+      STT_PROVIDER: ${STT_PROVIDER:-faster_whisper}
+      STT_MODEL: ${STT_MODEL:-small}
+      STT_DEVICE: cpu
+      STT_COMPUTE_TYPE: ${STT_COMPUTE_TYPE:-int8}
+      STT_LANGUAGE: ${STT_LANGUAGE:-en}
+      STT_BEAM_SIZE: ${STT_BEAM_SIZE:-5}
+      STT_VAD_FILTER: ${STT_VAD_FILTER:-true}
+      STT_MODEL_DIR: /models/stt
+      STT_CPU_THREADS: ${STT_CPU_THREADS:-0}
+      STT_MAX_FILE_MB: ${STT_MAX_FILE_MB:-25}
+      STT_MAX_DURATION_SECONDS: ${STT_MAX_DURATION_SECONDS:-600}
+      STT_MAX_CONCURRENCY: ${STT_MAX_CONCURRENCY:-1}
+      STT_PRELOAD_MODEL: ${STT_PRELOAD_MODEL:-true}
+    volumes:
+      - ./models/stt:/models/stt
     # Makes host.docker.internal work on Linux too (built in on Docker Desktop).
     # On Linux, Ollama must listen beyond loopback: OLLAMA_HOST=0.0.0.0:11434.
     extra_hosts:

@@ -48,7 +48,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </ul>
       </nav>
 
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">Phase 2 · AI brain</div>
+      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">Phase 3 · Speech to text</div>
     </div>
   );
 }

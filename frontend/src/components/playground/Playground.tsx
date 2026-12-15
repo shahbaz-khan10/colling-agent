@@ -9,6 +9,7 @@ import { ConversationList } from "@/components/playground/ConversationList";
 import { ModelStatus } from "@/components/playground/ModelStatus";
 import {
   AIRequestError,
+  PLAYGROUND_CONVERSATION_KEY,
   deleteConversation,
   getAIHealth,
   getMessages,
@@ -18,7 +19,7 @@ import {
 } from "@/lib/aiClient";
 import type { AIHealth, ChatResponse, Conversation, Message, ResponseMode } from "@/types/ai";
 
-const STORAGE_KEY = "ai-playground:conversation";
+const STORAGE_KEY = PLAYGROUND_CONVERSATION_KEY;
 const MAX_INPUT = 2000;
 
 function fromMessage(m: Message): ChatItem {

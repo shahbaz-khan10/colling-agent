@@ -17,6 +17,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-that-is-at-least-32-charact
 os.environ.setdefault("LOG_JSON", "false")
 # Never contact a real model server during app startup in tests.
 os.environ["AI_PRELOAD_MODEL"] = "false"
+os.environ["STT_PRELOAD_MODEL"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

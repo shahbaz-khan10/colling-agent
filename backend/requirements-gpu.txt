@@ -1,0 +1,5 @@
+# Optional: NVIDIA GPU for speech-to-text without a system CUDA install.
+# CTranslate2 4.x needs CUDA 12 cuBLAS and cuDNN 9 (~1.5 GB download).
+-r requirements.txt
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cudnn-cu12==9.29.0.40

@@ -102,6 +102,25 @@ export async function GET() {
     }
   }
 
-  const report: StatusReport = { backend, database, ai, system, checkedAt: new Date().toISOString() };
+  let stt: StatusReport["stt"] = { ...unknownDb, model: null, device: null };
+  if (backend.status === "ok") {
+    try {
+      const res = await fetchJson("/api/v1/stt/health");
+      const body = res.body as { ready?: boolean; model?: string; device?: string | null; message?: string | null };
+      if (body && typeof body.ready === "boolean") {
+        stt = {
+          status: body.ready ? "ok" : "error",
+          latencyMs: res.ms,
+          message: body.message ?? null,
+          model: body.model ?? null,
+          device: body.device ?? null,
+        };
+      }
+    } catch {
+      stt = { status: "error", latencyMs: null, message: "Speech health check did not respond", model: null, device: null };
+    }
+  }
+
+  const report: StatusReport = { backend, database, ai, stt, system, checkedAt: new Date().toISOString() };
   return NextResponse.json(report, { headers: { "Cache-Control": "no-store" } });
 }

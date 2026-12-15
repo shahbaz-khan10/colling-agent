@@ -2,6 +2,9 @@ import type { AIHealth, ApiError, ChatResponse, Conversation, Message, ResponseM
 
 const BASE = "/api/ai";
 
+/** localStorage key holding the conversation the AI Playground opens. */
+export const PLAYGROUND_CONVERSATION_KEY = "ai-playground:conversation";
+
 export class AIRequestError extends Error {
   constructor(
     public code: string,
