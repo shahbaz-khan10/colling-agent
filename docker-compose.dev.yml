@@ -1,0 +1,26 @@
+# Development overrides: hot reload for backend and frontend, source mounted.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
+services:
+  backend:
+    build:
+      target: development
+    environment:
+      APP_ENV: development
+      LOG_JSON: "false"
+    volumes:
+      - ./backend:/app
+
+  frontend:
+    build:
+      target: dev
+    command: ["npm", "run", "dev", "--", "--hostname", "0.0.0.0", "--port", "3000"]
+    environment:
+      NODE_ENV: development
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./frontend:/app
+      # Keep the container's node_modules and build cache, not the host's.
+      - /app/node_modules
+      - /app/.next

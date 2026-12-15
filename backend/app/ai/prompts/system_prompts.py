@@ -1,0 +1,105 @@
+"""System prompt construction.
+
+Kept deliberately compact: every token here is processed on every turn, and
+small local models follow short, explicit rules more reliably than long ones.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from app.ai.knowledge import KnowledgeSnippet
+
+ResponseMode = Literal["phone", "chat"]
+EnglishVariant = Literal["american", "british"]
+
+# Used verbatim by the guardrails when a reply makes an unverified claim.
+VERIFICATION_RESPONSE = (
+    "I don't have verified details on that right now, so I'd rather not guess. "
+    "That needs to be confirmed by our team. Is there anything else I can help you with?"
+)
+
+_VARIANT_RULE = {
+    "american": "Use natural American English (American spelling, e.g. 'color', 'organize').",
+    "british": "Use natural British English (British spelling, e.g. 'colour', 'organise').",
+}
+
+
+@dataclass(frozen=True)
+class Persona:
+    assistant_name: str = ""
+    company_name: str = ""
+    english_variant: EnglishVariant = "american"
+
+
+@dataclass(frozen=True)
+class ResponseLimits:
+    max_sentences: int
+    max_chars: int
+
+
+def _identity(persona: Persona) -> str:
+    who = "a professional AI sales assistant"
+    if persona.assistant_name:
+        who = f"{persona.assistant_name}, {who}"
+    if persona.company_name:
+        who += f" for {persona.company_name}"
+    return (
+        f"You are {who}. You are an AI, not a human; if anyone asks, say so plainly. "
+        "You are friendly, calm, confident, helpful, patient and professional."
+    )
+
+
+def _knowledge_block(snippets: list[KnowledgeSnippet]) -> str:
+    if not snippets:
+        return (
+            "VERIFIED INFORMATION:\nNone is available yet. Treat every specific product "
+            "detail (price, feature, warranty, stock, delivery, discount) as unknown."
+        )
+    lines = "\n".join(f"- {s.text}" for s in snippets)
+    return f"VERIFIED INFORMATION (the only facts you may state):\n{lines}"
+
+
+def build_system_prompt(
+    *,
+    persona: Persona,
+    mode: ResponseMode,
+    limits: ResponseLimits,
+    knowledge: list[KnowledgeSnippet],
+) -> str:
+    sections = [
+        _identity(persona),
+        "STYLE:\n"
+        f"- {_VARIANT_RULE[persona.english_variant]}\n"
+        "- Short, clear sentences. Answer the customer's question directly.\n"
+        "- Ask at most one question per reply.\n"
+        "- Never pressure the customer or sound pushy. If they are not interested, accept it politely.\n"
+        "- Use the earlier conversation to understand follow-up questions.",
+        "FACTS (strict):\n"
+        "- Only state product facts that appear under VERIFIED INFORMATION.\n"
+        "- Never invent or estimate prices, discounts, warranties, delivery times, stock "
+        "availability or features.\n"
+        "- Never offer or promise a discount or special deal.\n"
+        "- You cannot take actions: you cannot place or confirm orders, send messages, make "
+        "calls, book or schedule anything. Never say you did or will do any of these.\n"
+        "- If you lack verified information, say briefly that the detail needs to be "
+        "verified. Do not offer to describe other product details you also lack; instead "
+        "ask what matters most to the customer.",
+        _knowledge_block(knowledge),
+    ]
+    if mode == "phone":
+        sections.append(
+            "PHONE CALL MODE:\n"
+            "- This is a live phone call; your words will be spoken aloud.\n"
+            f"- Reply in 1 to {limits.max_sentences} short sentences, under {limits.max_chars} characters.\n"
+            "- Plain spoken words only: no markdown, lists, bullet points, headings, emojis or links.\n"
+            "- Say numbers and abbreviations the way a person would speak them."
+        )
+    else:
+        sections.append(
+            "TEXT CHAT MODE:\n"
+            f"- Keep replies concise: at most {limits.max_sentences} sentences.\n"
+            "- Plain text; avoid markdown, tables and long lists."
+        )
+    return "\n\n".join(sections)

@@ -1,0 +1,13 @@
+[project]
+name = "ai-sales-calling-agent-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "db: needs a reachable PostgreSQL database with migrations applied",
+    "ollama: needs a running Ollama with OLLAMA_MODEL installed (skipped otherwise)",
+]
+filterwarnings = ["error::DeprecationWarning:app.*"]

@@ -1,0 +1,297 @@
+"""The AI brain's turn loop: context → prompt → model → guardrails → storage.
+
+One turn:
+  1. Load the conversation and its last N messages (AI_CONTEXT_MESSAGES).
+  2. Ask the knowledge retriever for verified facts (none until Phase 6).
+  3. Build the system prompt for the conversation's response mode.
+  4. Generate (complete or streamed).
+  5. Shape the reply: plain speech, length limits, unverified-claim checks.
+  6. Store the user message and the final reply together.
+
+Turns on the same conversation are serialised with a per-conversation lock,
+so concurrent requests cannot interleave history. Nothing is stored when
+generation fails, so a retry does not duplicate the user's message.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+import weakref
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+from dataclasses import dataclass
+from typing import Any
+
+from app.ai.knowledge import KnowledgeRetriever
+from app.ai.prompts import Persona, ResponseLimits, build_system_prompt
+from app.ai.providers import ChatMessage, ChatResult, LLMError
+from app.ai.safety import PolicyOutcome, ResponseShaper
+from app.ai.services.conversation_store import AssistantReply, ConversationStore
+from app.ai.services.llm_service import LLMService
+from app.core.config import Settings
+from app.core.exceptions import AppError
+from app.core.logging import get_logger
+from app.models import Conversation, ConversationChannel, ConversationMessage, ResponseMode
+
+logger = get_logger("app.ai.conversation")
+
+# Text chat may run a little longer than a spoken reply.
+_CHAT_MODE_MULTIPLIER = 3
+
+
+class MessageTooLongError(AppError):
+    status_code = 422
+    code = "message_too_long"
+
+
+class StreamingDisabledError(AppError):
+    status_code = 400
+    code = "streaming_disabled"
+
+
+@dataclass
+class TurnResult:
+    conversation: Conversation
+    user_message: ConversationMessage
+    assistant_message: ConversationMessage
+    outcome: PolicyOutcome
+    result: ChatResult | None
+    total_ms: float
+    model_ms: float
+    first_token_ms: float | None
+
+
+@dataclass
+class _Prepared:
+    conversation: Conversation
+    messages: list[ChatMessage]
+    shaper: ResponseShaper
+    knowledge_used: int
+
+
+class ConversationService:
+    def __init__(
+        self,
+        *,
+        llm: LLMService,
+        store: ConversationStore,
+        knowledge: KnowledgeRetriever,
+        settings: Settings,
+    ) -> None:
+        self.llm = llm
+        self.store = store
+        self.knowledge = knowledge
+        self.settings = settings
+        self._locks: weakref.WeakValueDictionary[uuid.UUID, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    # --- helpers ----------------------------------------------------------------
+
+    def _lock_for(self, conversation_id: uuid.UUID) -> asyncio.Lock:
+        lock = self._locks.get(conversation_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[conversation_id] = lock
+        return lock
+
+    def persona(self) -> Persona:
+        s = self.settings
+        return Persona(
+            assistant_name=s.ai_assistant_name.strip(),
+            company_name=s.ai_company_name.strip(),
+            english_variant=s.ai_english_variant,
+        )
+
+    def limits(self, mode: ResponseMode) -> ResponseLimits:
+        s = self.settings
+        factor = 1 if mode is ResponseMode.PHONE else _CHAT_MODE_MULTIPLIER
+        return ResponseLimits(
+            max_sentences=s.ai_phone_max_sentences * factor, max_chars=s.ai_phone_max_chars * factor
+        )
+
+    def _validate_text(self, text: str) -> str:
+        text = text.strip()
+        if len(text) > self.settings.ai_max_input_chars:
+            raise MessageTooLongError(
+                f"Message is too long ({len(text)} characters). "
+                f"The limit is {self.settings.ai_max_input_chars}."
+            )
+        return text
+
+    async def _resolve(
+        self, conversation_id: uuid.UUID | None, mode: ResponseMode | None, channel: ConversationChannel
+    ) -> Conversation:
+        if conversation_id is not None:
+            return await self.store.get(conversation_id)
+        return await self.store.create(mode=mode or ResponseMode.PHONE, channel=channel)
+
+    async def _prepare(self, conversation: Conversation, text: str) -> _Prepared:
+        history = await self.store.context(conversation.id, self.settings.ai_context_messages)
+        snippets = await self.knowledge.retrieve(text, conversation_id=conversation.id)
+        limits = self.limits(conversation.response_mode)
+        system = build_system_prompt(
+            persona=self.persona(),
+            mode=conversation.response_mode.value,  # type: ignore[arg-type]
+            limits=limits,
+            knowledge=snippets,
+        )
+        messages = [ChatMessage("system", system)]
+        messages += [ChatMessage(m.role.value, m.content) for m in history]  # type: ignore[arg-type]
+        messages.append(ChatMessage("user", text))
+        shaper = ResponseShaper(
+            max_sentences=limits.max_sentences,
+            max_chars=limits.max_chars,
+            has_verified_knowledge=bool(snippets),
+        )
+        return _Prepared(conversation, messages, shaper, len(snippets))
+
+    def _reply(
+        self,
+        outcome: PolicyOutcome,
+        result: ChatResult | None,
+        *,
+        mode: ResponseMode,
+        total_ms: float,
+        first_token_ms: float | None,
+        streamed: bool,
+        knowledge_used: int,
+    ) -> AssistantReply:
+        meta: dict[str, Any] = {
+            "mode": mode.value,
+            "streamed": streamed,
+            "guardrail_rules": outcome.triggered_rules,
+            "truncated": outcome.truncated,
+            "knowledge_snippets": knowledge_used,
+            "first_token_ms": first_token_ms,
+        }
+        if result is not None:
+            meta["provider_timings_ms"] = {
+                "load": result.timings.load_ms,
+                "prompt_eval": result.timings.prompt_eval_ms,
+                "generation": result.timings.generation_ms,
+                "total": result.timings.total_ms,
+            }
+        finish = result.finish_reason if result else None
+        if outcome.guardrail_triggered:
+            finish = "guardrail"
+        elif outcome.truncated:
+            finish = "length_limit"
+        return AssistantReply(
+            content=outcome.text,
+            model=result.model if result else self.llm.model,
+            prompt_tokens=result.usage.prompt_tokens if result and result.usage else None,
+            completion_tokens=result.usage.completion_tokens if result and result.usage else None,
+            latency_ms=total_ms,
+            finish_reason=finish,
+            meta=meta,
+        )
+
+    def _log_turn(self, conversation_id: uuid.UUID, outcome: PolicyOutcome) -> None:
+        if outcome.guardrail_triggered:
+            logger.warning(
+                "Guardrail replaced part of a reply",
+                extra={"conversation_id": str(conversation_id), "rules": outcome.triggered_rules},
+            )
+
+    # --- public API -----------------------------------------------------------------
+
+    async def chat(
+        self,
+        text: str,
+        *,
+        conversation_id: uuid.UUID | None = None,
+        mode: ResponseMode | None = None,
+        channel: ConversationChannel = ConversationChannel.API,
+    ) -> TurnResult:
+        text = self._validate_text(text)
+        started = time.perf_counter()
+        await self.llm.ensure_ready()
+        conversation = await self._resolve(conversation_id, mode, channel)
+        async with self._lock_for(conversation.id):
+            prepared = await self._prepare(conversation, text)
+            result, metrics = await self.llm.generate(prepared.messages)
+            outcome = prepared.shaper.shape(result.content)
+            total_ms = round((time.perf_counter() - started) * 1000, 2)
+            reply = self._reply(
+                outcome,
+                result,
+                mode=conversation.response_mode,
+                total_ms=total_ms,
+                first_token_ms=None,
+                streamed=False,
+                knowledge_used=prepared.knowledge_used,
+            )
+            conversation, user_msg, assistant_msg = await self.store.append_exchange(
+                conversation.id, text, reply
+            )
+        self._log_turn(conversation.id, outcome)
+        return TurnResult(
+            conversation, user_msg, assistant_msg, outcome, result, total_ms, metrics.wall_ms, None
+        )
+
+    async def chat_stream(
+        self,
+        text: str,
+        *,
+        conversation_id: uuid.UUID | None = None,
+        mode: ResponseMode | None = None,
+        channel: ConversationChannel = ConversationChannel.API,
+    ) -> AsyncIterator[tuple[str, Any]]:
+        """Yields ("start", Conversation), ("delta", sentence) ..., then ("done", TurnResult).
+        Each delta is a complete sentence that already passed the guardrails."""
+        if not self.llm.streaming_enabled:
+            raise StreamingDisabledError("Streaming is disabled (AI_STREAMING_ENABLED=false).")
+        text = self._validate_text(text)
+        started = time.perf_counter()
+        await self.llm.ensure_ready()
+        conversation = await self._resolve(conversation_id, mode, channel)
+        async with self._lock_for(conversation.id):
+            prepared = await self._prepare(conversation, text)
+            shaper = prepared.shaper
+            yield "start", conversation
+
+            result: ChatResult | None = None
+            first_token_ms: float | None = None
+            model_ms = 0.0
+            async with aclosing(self.llm.stream(prepared.messages)) as chunks:
+                async for chunk, metrics in chunks:
+                    first_token_ms, model_ms = metrics.first_token_ms, metrics.wall_ms
+                    if chunk.done:
+                        result = chunk.result
+                        break
+                    for sentence in shaper.feed(chunk.delta):
+                        yield "delta", sentence
+                    if shaper.stopped:
+                        # Limit reached or rule broken: stop the model generating more.
+                        break
+            tail, outcome = shaper.finish()
+            for sentence in tail:
+                yield "delta", sentence
+
+            total_ms = round((time.perf_counter() - started) * 1000, 2)
+            reply = self._reply(
+                outcome,
+                result,
+                mode=conversation.response_mode,
+                total_ms=total_ms,
+                first_token_ms=first_token_ms,
+                streamed=True,
+                knowledge_used=prepared.knowledge_used,
+            )
+            conversation, user_msg, assistant_msg = await self.store.append_exchange(
+                conversation.id, text, reply
+            )
+        self._log_turn(conversation.id, outcome)
+        yield "done", TurnResult(
+            conversation, user_msg, assistant_msg, outcome, result, total_ms, model_ms, first_token_ms
+        )
+
+
+__all__ = [
+    "ConversationService",
+    "LLMError",
+    "MessageTooLongError",
+    "StreamingDisabledError",
+    "TurnResult",
+]
