@@ -21,7 +21,7 @@ def test_system_info_returns_public_fields_only(client: TestClient) -> None:
         "uptime_seconds",
     }
     assert body["api_version"] == "v1"
-    assert body["phase"] == 3
+    assert body["phase"] == 6
 
     settings = get_settings()
     text = response.text

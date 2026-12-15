@@ -12,3 +12,6 @@ anyio==4.16.0
 python-multipart==0.0.34
 # Speech-to-text (pulls ctranslate2, av/FFmpeg, onnxruntime for VAD, tokenizers)
 faster-whisper==1.2.1
+# Product knowledge imports (Phase 6)
+pypdf==7.4.0
+python-docx==1.2.0

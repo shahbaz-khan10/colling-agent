@@ -178,6 +178,55 @@ class ConversationStore:
                 session.refresh(obj)
             return conversation, user_msg, assistant_msg
 
+    def _record_interruption(
+        self, conversation_id: uuid.UUID, message_id: uuid.UUID, spoken_text: str
+    ) -> ConversationMessage:
+        """The customer cut the reply short: keep in memory only what was said aloud."""
+        with self._session_factory() as session:
+            self._get_or_raise(session, conversation_id, lock=True)
+            msg = session.scalars(
+                select(ConversationMessage).where(
+                    ConversationMessage.id == message_id,
+                    ConversationMessage.conversation_id == conversation_id,
+                    ConversationMessage.role == MessageRole.ASSISTANT,
+                )
+            ).one()
+            spoken = spoken_text.strip()
+            if spoken and spoken != msg.content:
+                msg.meta = {**(msg.meta or {}), "interrupted": True, "full_reply": msg.content}
+                msg.content = spoken
+            else:
+                msg.meta = {**(msg.meta or {}), "interrupted": True}
+            session.commit()
+            session.refresh(msg)
+            return msg
+
+    def _discard_exchange(
+        self, conversation_id: uuid.UUID, user_message_id: uuid.UUID, assistant_message_id: uuid.UUID
+    ) -> None:
+        """Remove the latest exchange (the customer kept talking, so the question was incomplete)."""
+        with self._session_factory() as session:
+            conversation = self._get_or_raise(session, conversation_id, lock=True)
+            ids = {user_message_id, assistant_message_id}
+            rows = list(
+                session.scalars(
+                    select(ConversationMessage).where(
+                        ConversationMessage.conversation_id == conversation_id,
+                        ConversationMessage.id.in_(ids),
+                    )
+                ).all()
+            )
+            top = {conversation.message_count, conversation.message_count - 1}
+            if len(rows) != 2 or {m.sequence for m in rows} != top:
+                return  # not the latest exchange any more; never leave a gap
+            for m in rows:
+                session.delete(m)
+            conversation.message_count -= 2
+            if conversation.message_count == 0:
+                conversation.title = None
+                conversation.last_message_at = None
+            session.commit()
+
     def _reset(self, conversation_id: uuid.UUID) -> Conversation:
         with self._session_factory() as session:
             conversation = self._get_or_raise(session, conversation_id, lock=True)
@@ -227,6 +276,16 @@ class ConversationStore:
         self, conversation_id: uuid.UUID, user_content: str, reply: AssistantReply
     ) -> tuple[Conversation, ConversationMessage, ConversationMessage]:
         return await self._run(self._append_exchange, conversation_id, user_content, reply)
+
+    async def record_interruption(
+        self, conversation_id: uuid.UUID, message_id: uuid.UUID, spoken_text: str
+    ) -> ConversationMessage:
+        return await self._run(self._record_interruption, conversation_id, message_id, spoken_text)
+
+    async def discard_exchange(
+        self, conversation_id: uuid.UUID, user_message_id: uuid.UUID, assistant_message_id: uuid.UUID
+    ) -> None:
+        await self._run(self._discard_exchange, conversation_id, user_message_id, assistant_message_id)
 
     async def reset(self, conversation_id: uuid.UUID) -> Conversation:
         return await self._run(self._reset, conversation_id)

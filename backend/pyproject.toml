@@ -8,7 +8,8 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
     "db: needs a reachable PostgreSQL database with migrations applied",
-    "ollama: needs a running Ollama with OLLAMA_MODEL installed (skipped otherwise)",
+    "ollama: needs a running Ollama with OLLAMA_MODEL (and, for knowledge tests, KNOWLEDGE_EMBEDDING_MODEL) installed (skipped otherwise)",
     "stt: needs the STT_MODEL speech model downloaded (skipped otherwise)",
+    "tts: needs the qwen-tts package and TTS_MODEL downloaded (slow on CPU; skipped otherwise)",
 ]
 filterwarnings = ["error::DeprecationWarning:app.*"]

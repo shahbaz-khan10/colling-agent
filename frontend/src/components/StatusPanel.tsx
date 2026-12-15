@@ -92,6 +92,26 @@ export function StatusPanel() {
             status={report?.stt}
             loading={loading}
           />
+          <ServiceRow
+            name="Text-to-speech"
+            detail={`Qwen3-TTS · ${report?.tts.model ?? "configured model"}${report?.tts.device ? ` · ${report.tts.device}` : ""}`}
+            status={report?.tts}
+            loading={loading}
+          />
+          <ServiceRow
+            name="Voice conversation"
+            detail={`Turn-taking engine · ${report?.realtime.vad ?? "Silero VAD"}`}
+            status={report?.realtime}
+            loading={loading}
+          />
+          <ServiceRow
+            name="Product knowledge"
+            detail={`Embeddings · ${report?.knowledge.model ?? "configured model"}${
+              report?.knowledge.products != null ? ` · ${report.knowledge.products} active products` : ""
+            }`}
+            status={report?.knowledge}
+            loading={loading}
+          />
         </div>
         {report && (
           <p className="mt-4 text-xs text-slate-400">

@@ -1,0 +1,16 @@
+# Optional: text-to-speech (Qwen3-TTS). Install AFTER requirements.txt:
+#
+#   CPU (~1 GB):  pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+#   NVIDIA GPU:   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+#   then:         pip install -r requirements-tts.txt
+#                 pip install qwen-tts==0.1.1 --no-deps
+#
+# qwen-tts is installed with --no-deps because it also requires `gradio`,
+# which is only used by its demo UI and would pull in conflicting web
+# framework versions. These are the dependencies its inference code imports:
+transformers==4.57.3
+accelerate==1.12.0
+librosa==1.0.1
+soundfile==0.14.0
+sox==1.5.0
+einops==0.8.2

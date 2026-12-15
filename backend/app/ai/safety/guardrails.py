@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 
+from app.ai.knowledge import KnowledgeSnippet
 from app.ai.prompts import VERIFICATION_RESPONSE
 
 # --- text cleanup -------------------------------------------------------------
@@ -71,7 +73,7 @@ _NEGATION = re.compile(
 # Rules that apply only when no verified knowledge was supplied.
 _UNVERIFIED_ONLY = {
     "price": re.compile(
-        r"[$£€]\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|pounds?|euros?|usd|gbp|eur|bucks|cents?|pence)\b"
+        r"[$£€₹]\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|pounds?|euros?|rupees?|usd|gbp|eur|pkr|inr|bucks|cents?|pence)\b"
         r"|\b(?:costs?|priced at|price is)\s+(?:about\s+|around\s+|just\s+)?\d",
         re.I,
     ),
@@ -82,14 +84,15 @@ _UNVERIFIED_ONLY = {
     ),
 }
 
+_PERCENT_OFF = re.compile(r"\b(?:\d+(?:\.\d+)?\s?%|\d+(?:\.\d+)?\s?percent)\s+(?:off|discount)\b", re.I)
+_DISCOUNT_PROMISE = re.compile(
+    r"\b(?:i|we)(?:'ll| will| can| could)\s+(?:give|offer|get)\s+you\s+(?:a\s+|an\s+)?"
+    r"(?:special\s+|exclusive\s+)?(?:discount|deal|special price|promo|coupon)",
+    re.I,
+)
+
 # Rules that always apply (the agent can never do these, verified data or not).
 _ALWAYS = {
-    "discount": re.compile(
-        r"\b(?:\d+\s?%|\d+\s?percent)\s+(?:off|discount)\b"
-        r"|\b(?:i|we)(?:'ll| will| can| could)\s+(?:give|offer|get)\s+you\s+(?:a\s+|an\s+)?"
-        r"(?:special\s+|exclusive\s+)?(?:discount|deal|special price|promo|coupon)",
-        re.I,
-    ),
     "action_claim": re.compile(
         r"\bi(?:'ve| have| just)\s+(?:just\s+)?(?:placed|processed|submitted|sent|emailed|texted|"
         r"scheduled|booked|confirmed|called|ordered|reserved|charged|refunded|cancel(?:l)?ed|"
@@ -102,14 +105,168 @@ _ALWAYS = {
     ),
 }
 
+# --- checking values against catalogue facts ----------------------------------
 
-def check_sentence(sentence: str, *, has_verified_knowledge: bool) -> list[str]:
-    """Return the names of rules this sentence breaks (empty = OK)."""
+_NUMBER = r"\d[\d,]*(?:\.\d+)?"
+_CURRENCY_WORD = r"(?:dollars?|pounds?|euros?|rupees?|usd|gbp|eur|pkr|inr|bucks)"
+_MONEY_PREFIX = re.compile(rf"(?:[$£€₹]|\b(?:rs\.?|pkr|usd|gbp|eur|inr)\s?)\s?({_NUMBER})", re.I)
+_MONEY_SUFFIX = re.compile(rf"\b({_NUMBER})\s?{_CURRENCY_WORD}\b(?:\s+and\s+(\d{{1,2}})\s+cents?)?", re.I)
+_MONEY_VERB = re.compile(
+    rf"\b(?:costs?|priced at|price is|sells? for|goes for)\s+(?:about\s+|around\s+|just\s+|only\s+)?({_NUMBER})\b",
+    re.I,
+)
+_UNITS = {
+    w: i
+    for i, w in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+        "sixteen seventeen eighteen nineteen".split()
+    )
+}
+_TENS = {w: (i + 2) * 10 for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+# Longest first, so "ninety" is not read as "nine" + "ty".
+_NUM_WORD = "|".join(sorted([*_UNITS, *_TENS, *_SCALES], key=len, reverse=True))
+_WORDS = rf"(?:(?:{_NUM_WORD})\b(?:[\s-]+(?:and\s+)?(?:{_NUM_WORD})\b)*)"
+_MONEY_WORDS = re.compile(
+    rf"\b({_WORDS})\s+{_CURRENCY_WORD}\b(?:\s+(?:and\s+)?({_WORDS})(?:\s+cents?)?)?", re.I
+)
+_PERCENT = re.compile(rf"\b({_NUMBER}|{_WORDS})\s?(?:%|percent)", re.I)
+_DISCOUNT_WORDS = re.compile(r"\b(?:off|discount\w*|sale|save|saving|offer|deal|promo\w*|coupon)\b", re.I)
+_OFFER_CLAIM = re.compile(r"\b(?:discount\w*|on sale|promotion|promo|coupon|special offer|% off|percent off)\b", re.I)
+_WARRANTY = re.compile(r"\b(\d+)[- ](year|month|day)s?\s+(?:warranty|guarantee)\b", re.I)
+
+
+def _words_to_number(text: str) -> Decimal | None:
+    total, current = 0, 0
+    seen = False
+    for word in re.split(r"[\s-]+", text.lower()):
+        if word in ("", "and"):
+            continue
+        if word in _UNITS:
+            current += _UNITS[word]
+        elif word in _TENS:
+            current += _TENS[word]
+        elif word == "hundred":
+            current = max(current, 1) * 100
+        elif word in _SCALES:
+            total += max(current, 1) * _SCALES[word]
+            current = 0
+        else:
+            return None
+        seen = True
+    return Decimal(total + current) if seen else None
+
+
+def _to_decimal(raw: str) -> Decimal | None:
+    try:
+        return Decimal(raw.replace(",", ""))
+    except Exception:
+        return None
+
+
+def money_amounts(sentence: str) -> list[Decimal]:
+    """Every money amount stated in a sentence, in digits or in words."""
+    found: list[Decimal] = []
+    for m in _MONEY_PREFIX.finditer(sentence):
+        if (v := _to_decimal(m.group(1))) is not None:
+            found.append(v)
+    for m in _MONEY_SUFFIX.finditer(sentence):
+        if (v := _to_decimal(m.group(1))) is not None:
+            if m.group(2):
+                v += Decimal(m.group(2)) / 100
+            found.append(v)
+    for m in _MONEY_VERB.finditer(sentence):
+        if (v := _to_decimal(m.group(1))) is not None:
+            found.append(v)
+    for m in _MONEY_WORDS.finditer(sentence):
+        whole = _words_to_number(m.group(1))
+        if whole is None:
+            continue
+        if m.group(2) and (cents := _words_to_number(m.group(2))) is not None and cents < 100:
+            whole += cents / 100
+        found.append(whole)
+    return found
+
+
+def _percents(sentence: str) -> list[Decimal]:
+    out: list[Decimal] = []
+    for m in _PERCENT.finditer(sentence):
+        raw = m.group(1)
+        value = _to_decimal(raw) if raw[0].isdigit() else _words_to_number(raw)
+        if value is not None:
+            out.append(value)
+    return out
+
+
+@dataclass(frozen=True)
+class VerifiedFacts:
+    """What the catalogue allows the reply to state (see app/knowledge/facts.py)."""
+
+    prices: frozenset[Decimal] = frozenset()
+    discounts: frozenset[Decimal] = frozenset()
+    in_stock: bool = False
+    text: str = ""
+
+    @classmethod
+    def from_snippets(cls, snippets: list[KnowledgeSnippet]) -> VerifiedFacts:
+        prices: set[Decimal] = set()
+        discounts: set[Decimal] = set()
+        for s in snippets:
+            prices.update(s.prices)
+            discounts.update(s.discounts)
+        return cls(
+            prices=frozenset(prices),
+            discounts=frozenset(discounts),
+            in_stock=any(s.in_stock for s in snippets),
+            text=" ".join(s.text for s in snippets if s.kind == "fact").lower(),
+        )
+
+    def price_allowed(self, amount: Decimal) -> bool:
+        return any(abs(amount - p) < Decimal("0.005") for p in self.prices)
+
+    def discount_allowed(self, percent: Decimal) -> bool:
+        return any(abs(percent - d) < Decimal("0.005") for d in self.discounts)
+
+
+def _check_against_facts(sentence: str, negated: bool, facts: VerifiedFacts) -> list[str]:
+    violations: list[str] = []
+    if any(not facts.price_allowed(a) for a in money_amounts(sentence)):
+        violations.append("price")
+    if _DISCOUNT_WORDS.search(sentence):
+        if any(not facts.discount_allowed(p) for p in _percents(sentence)):
+            violations.append("discount")
+        elif not facts.discounts and not negated and _OFFER_CLAIM.search(sentence):
+            violations.append("discount")
+    for m in _WARRANTY.finditer(sentence):
+        if not re.search(rf"\b{m.group(1)}[- ]{m.group(2).lower()}s?\b", facts.text):
+            violations.append("warranty")
+            break
+    if not facts.in_stock and not negated and _UNVERIFIED_ONLY["stock"].search(sentence):
+        violations.append("stock")
+    return violations
+
+
+def check_sentence(
+    sentence: str, *, has_verified_knowledge: bool, facts: VerifiedFacts | None = None
+) -> list[str]:
+    """Return the names of rules this sentence breaks (empty = OK).
+
+    With `facts` (catalogue knowledge), every price, discount, warranty and
+    stock claim must match a verified value. Without it, `has_verified_knowledge`
+    keeps the Phase 2 behaviour: such claims are blocked unless knowledge exists.
+    """
     negated = bool(_NEGATION.search(sentence))
     violations: list[str] = []
     for name, pattern in _ALWAYS.items():
         if pattern.search(sentence) and not (name == "action_claim" and negated):
             violations.append(name)
+    if _DISCOUNT_PROMISE.search(sentence):
+        violations.append("discount")
+    if facts is not None:
+        violations += [v for v in _check_against_facts(sentence, negated, facts) if v not in violations]
+        return violations
+    if _PERCENT_OFF.search(sentence) and "discount" not in violations:
+        violations.append("discount")
     if not has_verified_knowledge:
         for name, pattern in _UNVERIFIED_ONLY.items():
             if pattern.search(sentence) and not (name == "stock" and negated):
@@ -140,10 +297,18 @@ class ResponseShaper:
     For a complete reply, `shape(text)` does all of it at once.
     """
 
-    def __init__(self, *, max_sentences: int, max_chars: int, has_verified_knowledge: bool) -> None:
+    def __init__(
+        self,
+        *,
+        max_sentences: int,
+        max_chars: int,
+        has_verified_knowledge: bool,
+        facts: VerifiedFacts | None = None,
+    ) -> None:
         self.max_sentences = max_sentences
         self.max_chars = max_chars
         self.has_verified_knowledge = has_verified_knowledge
+        self.facts = facts
         self._buffer = ""
         self._emitted: list[str] = []
         self._chars = 0
@@ -157,7 +322,9 @@ class ResponseShaper:
         sentence = to_plain_speech(raw_sentence)
         if not sentence:
             return []
-        rules = check_sentence(sentence, has_verified_knowledge=self.has_verified_knowledge)
+        rules = check_sentence(
+            sentence, has_verified_knowledge=self.has_verified_knowledge, facts=self.facts
+        )
         if rules:
             self.triggered_rules = rules
             self.stopped = True

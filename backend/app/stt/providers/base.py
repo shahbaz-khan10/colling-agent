@@ -11,7 +11,7 @@ from __future__ import annotations
 import abc
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 # --- results ------------------------------------------------------------------
 
@@ -173,6 +173,26 @@ class STTProvider(abc.ABC):
 
     @abc.abstractmethod
     async def transcribe(self, audio_path: Path, options: TranscriptionOptions) -> TranscriptionResult: ...
+
+    async def transcribe_samples(self, samples: Any, options: TranscriptionOptions) -> TranscriptionResult:
+        """Transcribe 16 kHz mono float32 samples (e.g. one live utterance).
+
+        Default: write a temporary WAV and use `transcribe()`. Providers that
+        accept arrays directly override this and skip the file."""
+        import tempfile
+        import wave
+
+        import numpy as np
+
+        pcm = (np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0) * 32767).astype("<i2")
+        with tempfile.TemporaryDirectory(prefix="sales-agent-utt-") as tmp:
+            path = Path(tmp) / "utterance.wav"
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16_000)
+                w.writeframes(pcm.tobytes())
+            return await self.transcribe(path, options)
 
     async def open_stream(self, options: TranscriptionOptions) -> StreamingSession:
         raise NotImplementedError("Real-time transcription is planned for a later phase.")

@@ -44,6 +44,7 @@ function fromReply(r: ChatResponse): ChatItem {
     completionTokens: r.usage?.completion_tokens ?? null,
     guardrailRules: r.guardrails.rules,
     truncated: r.guardrails.truncated,
+    basedOn: r.knowledge?.sources.filter((s) => s.kind === "fact" && s.name).map((s) => s.name as string),
   };
 }
 

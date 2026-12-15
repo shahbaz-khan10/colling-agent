@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 import anyio
 
@@ -100,6 +101,22 @@ class STTService:
             processing_ms=processing_ms,
             total_ms=total_ms,
         )
+
+    async def transcribe_samples(self, samples: Any, *, language: str | None = None) -> TranscriptionResult:
+        """Transcribe 16 kHz mono float32 audio held in memory (one live utterance)."""
+        options = self.options(language)
+        started = time.perf_counter()
+        result = await self.provider.transcribe_samples(samples, options)
+        logger.info(
+            "utterance transcription",
+            extra={
+                "model": result.model,
+                "audio_s": round(len(samples) / 16_000, 2),
+                "processing_ms": round((time.perf_counter() - started) * 1000, 1),
+                "no_speech": result.no_speech,
+            },
+        )
+        return result
 
     async def status(self) -> STTModelStatus:
         return await self.provider.status()

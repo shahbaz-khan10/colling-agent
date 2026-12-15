@@ -36,6 +36,13 @@ export interface ChatResponse {
   usage: { prompt_tokens: number | null; completion_tokens: number | null; total_tokens: number | null } | null;
   latency: { total_ms: number; model_ms: number; first_token_ms: number | null };
   guardrails: { triggered: boolean; rules: string[]; truncated: boolean };
+  /** Catalogue knowledge the reply was based on (Phase 6). */
+  knowledge?: {
+    snippets: number;
+    retrieval_ms: number | null;
+    products: string[];
+    sources: { source: string; kind: string; product_id: string | null; name?: string | null; primary?: boolean }[];
+  };
 }
 
 export interface AIHealth {

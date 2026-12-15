@@ -85,14 +85,59 @@ cd frontend && npm run check
 - Use `tests/stt_fakes.py::FakeSTTProvider` and `make_wav()` for API tests.
   Real-model checks go in `tests/test_stt_integration.py` (marker `stt`).
 
+## Text-to-speech conventions
+
+- Routes call `TTSService`, never a provider directly. New engines implement
+  `TTSProvider` (`app/tts/providers/base.py`).
+- Only list a `VoiceProfile` the model really has. Set `accent` to
+  `american`/`british` only with a source (`accent_source`); otherwise use
+  `unspecified`.
+- Declare capabilities in `VoiceControls`. The service rejects controls the
+  provider lacks instead of ignoring them.
+- Never download models from application code; only `python -m app.tts.download` does.
+- Torch/qwen-tts are optional (`requirements-tts.txt`). Import them lazily,
+  inside the provider, so the backend runs without them.
+- Use `tests/tts_fakes.py::FakeTTSProvider` for API tests. Real-model checks
+  go in `tests/test_tts_integration.py` (marker `tts`).
+
+## Real-time conversation conventions
+
+- The engine (`app/realtime/engine.py`) must not import FastAPI or WebSocket
+  code. Transports use `feed_audio()`, `handle_client_event()` and `outbox`.
+- Measure turn timing in audio time (frames), not with `asyncio.sleep`.
+- The engine reaches STT, AI and TTS only through `ports.py`; adapters wrap
+  the services.
+- Never log or store what was said in `conversation_events`; store sizes,
+  timings and codes.
+- An error in one turn must leave the session in `LISTENING`, not raise.
+- Engine tests use `tests/realtime_fakes.py`: `speech()`/`silence()` PCM,
+  `EnergyDetector`, `FakeTranscriber`, `FakeBrain` (with memory),
+  `FakeSpeaker`, and `Harness`, which plays the browser.
+
+## Product knowledge conventions
+
+- Price, stock and offers are read from `products` at answer time
+  (`facts.build_fact_sheet`). Never add them to chunk text or prompts from
+  any other source.
+- A new claim type the agent may state from the catalogue must also get a
+  value check in `app/ai/safety/guardrails.py` (`VerifiedFacts`).
+- Retrieval must never break a conversation: `ConversationService` logs a
+  failure and continues without knowledge.
+- Tests use `tests/knowledge_fakes.py`:
+  - `HashEmbedder` gives deterministic bag-of-words vectors;
+  - `make_pdf` and `make_docx` build real files.
+
+  Products created by tests start with `Kbtest`, and `cleanup()` removes them.
+
 ## Frontend conventions
 
 - TypeScript strict mode. Shared types live in `src/types/`.
 - Reusable UI goes in `src/components/`. Page-specific pieces can stay next to the page.
 - Navigation is defined only in `src/lib/navigation.ts`.
 - Call the backend from server code (route handlers or server components)
-  using `backendInternalUrl()`. If the browser must call the API directly
-  later, add a `NEXT_PUBLIC_` variable and add the origin to `CORS_ORIGINS`.
+  using `backendInternalUrl()`. The only direct browser → backend connection
+  is the voice WebSocket; its address comes from `BACKEND_PUBLIC_URL` via
+  `/api/realtime/config`, and the page's origin must be in `CORS_ORIGINS`.
 - Do not show invented numbers. Empty states should say plainly that no
   data exists yet.
 
@@ -104,11 +149,14 @@ cd frontend && npm run check
 | Backend, no DB | `pytest -m "not db"` | nothing (real-model tests skip without Ollama) |
 | Backend, real model | `pytest -m ollama` | Ollama running with `OLLAMA_MODEL` installed |
 | Backend, real speech model | `pytest -m stt` | `STT_MODEL` downloaded (`python -m app.stt.download`) |
+| Backend, real voice model | `pytest -m tts` | qwen-tts installed, `TTS_MODEL` downloaded (`python -m app.tts.download`) |
+| Backend, product answers with real models | `pytest -m "ollama and db" tests/test_knowledge_integration.py -s` | Ollama with `OLLAMA_MODEL` and `KNOWLEDGE_EMBEDDING_MODEL` (`ollama pull bge-m3`) + PostgreSQL |
+| Backend, voice engine end to end | `pytest -m "stt and tts and ollama" tests/test_realtime_integration.py -s` | all of the above + PostgreSQL + Windows speech synthesizer |
 | Frontend | `npm run check` (tsc + `next build`) | Node 20.9+ |
-| Frontend, browser | `npm run test:e2e` | frontend running at `E2E_BASE_URL`, Google Chrome installed |
+| Frontend, browser | `npm run test:e2e` | frontend running at `E2E_BASE_URL`, Google Chrome installed (uses Chrome's fake microphone) |
 
 `tests/conftest.py` sets `APP_ENV=test` and a test `SECRET_KEY` when they
-are not already set, and turns off model preloading (LLM and STT). `test_database.py`
+are not already set, and turns off model preloading (LLM, STT and TTS). `test_database.py`
 runs inside a transaction that is rolled back. The AI API tests write through
 the real store and delete the conversations they created when they finish.
 They use the development database, so run them against a disposable database

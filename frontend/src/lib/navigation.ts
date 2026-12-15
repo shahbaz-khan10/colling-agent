@@ -28,6 +28,18 @@ export const NAV_ITEMS: NavItem[] = [
     description: "Transcribe audio files with the local speech model.",
   },
   {
+    label: "Text to Speech",
+    href: "/voice",
+    icon: "speaker",
+    description: "Turn text or AI replies into speech with the local voice model.",
+  },
+  {
+    label: "Live Conversation",
+    href: "/conversation",
+    icon: "waveform",
+    description: "Talk to the AI sales agent by voice, in real time, with interruptions.",
+  },
+  {
     label: "AI Agents",
     href: "/agents",
     icon: "bot",
@@ -37,7 +49,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Products",
     href: "/products",
     icon: "box",
-    description: "Manage the product catalogue, pricing and approved claims agents may use.",
+    description: "The product catalogue, offers, stock and documents the agent answers from.",
   },
   {
     label: "Customers",
@@ -84,7 +96,7 @@ export const NAV_ITEMS: NavItem[] = [
 ];
 
 /** Routes that have their own page (not the generic placeholder). */
-const BUILT_ROUTES = new Set(["/", "/playground", "/speech"]);
+const BUILT_ROUTES = new Set(["/", "/playground", "/speech", "/voice", "/conversation", "/products"]);
 
 /** Modules that are still placeholders for later phases. */
 export const MODULE_ITEMS = NAV_ITEMS.filter((item) => !BUILT_ROUTES.has(item.href));

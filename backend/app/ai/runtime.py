@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.ai.knowledge import NoKnowledgeRetriever
+from app.ai.knowledge import KnowledgeRetriever, NoKnowledgeRetriever
 from app.ai.providers import LLMError, LLMProvider, create_provider
 from app.ai.services import ConversationService, ConversationStore, LLMService
 from app.core.config import Settings
@@ -42,18 +42,22 @@ class AIRuntime:
         await self.provider.aclose()
 
 
-def build_runtime(settings: Settings, provider: LLMProvider | None = None) -> AIRuntime:
+def build_runtime(
+    settings: Settings, provider: LLMProvider | None = None, knowledge: KnowledgeRetriever | None = None
+) -> AIRuntime:
     provider = provider or create_provider(settings)
     llm = LLMService(provider, settings)
     store = ConversationStore(lambda: get_sessionmaker()())
     conversations = ConversationService(
-        llm=llm, store=store, knowledge=NoKnowledgeRetriever(), settings=settings
+        llm=llm, store=store, knowledge=knowledge or NoKnowledgeRetriever(), settings=settings
     )
     return AIRuntime(provider=provider, llm=llm, conversations=conversations)
 
 
-async def start_runtime(app: FastAPI, settings: Settings) -> AIRuntime:
-    runtime = build_runtime(settings)
+async def start_runtime(
+    app: FastAPI, settings: Settings, knowledge: KnowledgeRetriever | None = None
+) -> AIRuntime:
+    runtime = build_runtime(settings, knowledge=knowledge)
     app.state.ai = runtime
     if settings.ai_preload_model:
         # Background: startup must not wait for (or fail on) the model.

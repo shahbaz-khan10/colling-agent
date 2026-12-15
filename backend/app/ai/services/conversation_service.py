@@ -2,7 +2,7 @@
 
 One turn:
   1. Load the conversation and its last N messages (AI_CONTEXT_MESSAGES).
-  2. Ask the knowledge retriever for verified facts (none until Phase 6).
+  2. Ask the knowledge retriever for verified facts (the product catalogue, Phase 6).
   3. Build the system prompt for the conversation's response mode.
   4. Generate (complete or streamed).
   5. Shape the reply: plain speech, length limits, unverified-claim checks.
@@ -19,15 +19,15 @@ import asyncio
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
-from app.ai.knowledge import KnowledgeRetriever
+from app.ai.knowledge import KnowledgeRetriever, KnowledgeSnippet
 from app.ai.prompts import Persona, ResponseLimits, build_system_prompt
 from app.ai.providers import ChatMessage, ChatResult, LLMError
-from app.ai.safety import PolicyOutcome, ResponseShaper
+from app.ai.safety import PolicyOutcome, ResponseShaper, VerifiedFacts
 from app.ai.services.conversation_store import AssistantReply, ConversationStore
 from app.ai.services.llm_service import LLMService
 from app.core.config import Settings
@@ -44,6 +44,13 @@ _CHAT_MODE_MULTIPLIER = 3
 class MessageTooLongError(AppError):
     status_code = 422
     code = "message_too_long"
+
+
+class TurnSupersededError(AppError):
+    """The caller withdrew the turn before it was saved (e.g. the customer kept talking)."""
+
+    status_code = 409
+    code = "turn_superseded"
 
 
 class StreamingDisabledError(AppError):
@@ -68,7 +75,12 @@ class _Prepared:
     conversation: Conversation
     messages: list[ChatMessage]
     shaper: ResponseShaper
-    knowledge_used: int
+    knowledge: list[KnowledgeSnippet]
+    knowledge_ms: float
+
+    @property
+    def knowledge_used(self) -> int:
+        return len(self.knowledge)
 
 
 class ConversationService:
@@ -128,7 +140,15 @@ class ConversationService:
 
     async def _prepare(self, conversation: Conversation, text: str) -> _Prepared:
         history = await self.store.context(conversation.id, self.settings.ai_context_messages)
-        snippets = await self.knowledge.retrieve(text, conversation_id=conversation.id)
+        started = time.perf_counter()
+        try:
+            snippets = await self.knowledge.retrieve(text, conversation_id=conversation.id, history=history)
+        except Exception:
+            # Knowledge must never break the conversation: answer without it
+            # (every product detail is then treated as unknown).
+            logger.exception("Knowledge retrieval failed", extra={"conversation_id": str(conversation.id)})
+            snippets = []
+        knowledge_ms = round((time.perf_counter() - started) * 1000, 2)
         limits = self.limits(conversation.response_mode)
         system = build_system_prompt(
             persona=self.persona(),
@@ -143,8 +163,10 @@ class ConversationService:
             max_sentences=limits.max_sentences,
             max_chars=limits.max_chars,
             has_verified_knowledge=bool(snippets),
+            # Catalogue knowledge: every price/discount/stock claim must match it.
+            facts=VerifiedFacts.from_snippets(snippets) if any(s.product_id or s.kind != "fact" for s in snippets) else None,
         )
-        return _Prepared(conversation, messages, shaper, len(snippets))
+        return _Prepared(conversation, messages, shaper, snippets, knowledge_ms)
 
     def _reply(
         self,
@@ -155,14 +177,21 @@ class ConversationService:
         total_ms: float,
         first_token_ms: float | None,
         streamed: bool,
-        knowledge_used: int,
+        knowledge: list[KnowledgeSnippet],
+        knowledge_ms: float,
     ) -> AssistantReply:
         meta: dict[str, Any] = {
             "mode": mode.value,
             "streamed": streamed,
             "guardrail_rules": outcome.triggered_rules,
             "truncated": outcome.truncated,
-            "knowledge_snippets": knowledge_used,
+            "knowledge_snippets": len(knowledge),
+            "knowledge_ms": knowledge_ms,
+            # What the reply was based on (product facts vs. AI wording stay separable).
+            "knowledge_sources": [
+                {"source": k.source, "kind": k.kind, "product_id": k.product_id, **k.meta} for k in knowledge
+            ],
+            "knowledge_products": list(dict.fromkeys(k.product_id for k in knowledge if k.product_id)),
             "first_token_ms": first_token_ms,
         }
         if result is not None:
@@ -203,7 +232,10 @@ class ConversationService:
         conversation_id: uuid.UUID | None = None,
         mode: ResponseMode | None = None,
         channel: ConversationChannel = ConversationChannel.API,
+        before_commit: Callable[[], bool] | None = None,
     ) -> TurnResult:
+        """`before_commit` runs just before the exchange is saved; returning False
+        drops the turn (nothing is stored) and raises TurnSupersededError."""
         text = self._validate_text(text)
         started = time.perf_counter()
         await self.llm.ensure_ready()
@@ -220,8 +252,11 @@ class ConversationService:
                 total_ms=total_ms,
                 first_token_ms=None,
                 streamed=False,
-                knowledge_used=prepared.knowledge_used,
+                knowledge=prepared.knowledge,
+                knowledge_ms=prepared.knowledge_ms,
             )
+            if before_commit is not None and not before_commit():
+                raise TurnSupersededError("The turn was withdrawn before it was saved.")
             conversation, user_msg, assistant_msg = await self.store.append_exchange(
                 conversation.id, text, reply
             )
@@ -277,7 +312,8 @@ class ConversationService:
                 total_ms=total_ms,
                 first_token_ms=first_token_ms,
                 streamed=True,
-                knowledge_used=prepared.knowledge_used,
+                knowledge=prepared.knowledge,
+                knowledge_ms=prepared.knowledge_ms,
             )
             conversation, user_msg, assistant_msg = await self.store.append_exchange(
                 conversation.id, text, reply
@@ -293,5 +329,6 @@ __all__ = [
     "LLMError",
     "MessageTooLongError",
     "StreamingDisabledError",
+    "TurnSupersededError",
     "TurnResult",
 ]

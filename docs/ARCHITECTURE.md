@@ -224,6 +224,306 @@ api/v1/endpoints/stt.py                POST /transcribe, GET /health, GET /model
 implement it (e.g. VAD-segmented Whisper, or a streaming engine) without
 touching routes or the AI brain.
 
+## Text-to-speech (Phase 4)
+
+```
+app/tts/
+  providers/base.py                TTSProvider ABC, VoiceProfile, VoiceControls, errors,
+                                   CancellationToken, AudioFrame/SpeechStream (future)
+  providers/qwen3_provider.py      Qwen3-TTS CustomVoice via qwen-tts (local folder, HF offline)
+  providers/cosyvoice_provider.py  CosyVoice 3 placeholder (reports "not installed")
+  audio.py                         trim + fades, atempo, resample, WAV/MP3/PCM encode (in memory)
+  service.py                       TTSService: validate → chunk → synthesize → post-process
+  runtime.py / download.py         wiring, error mapping / explicit model download
+api/v1/endpoints/tts.py            /synthesize, /chat, /stream (501), /health, /voices
+```
+
+### One synthesis
+
+1. Validate before loading anything. The text is cleaned with the same
+   `to_plain_speech` used for AI replies, and must be non-empty and within
+   `TTS_MAX_TEXT_CHARS`. The voice must be in the provider's list, and speed,
+   format and rate must be valid. Unsupported controls (e.g. `pitch`) are
+   rejected, not ignored.
+2. `ensure_ready()` loads the model once from `TTS_MODEL_DIR` with
+   `HF_HUB_OFFLINE=1`, so a missing file is an error and never a download.
+   Loading includes a short warm-up.
+3. The text is split into whole-sentence chunks (`split_sentences` from the
+   AI guardrails) of at most `TTS_CHUNK_MAX_CHARS`. Each chunk is generated
+   in a worker thread under a `threading.Lock`; the model is not thread-safe.
+   A service semaphore (`TTS_MAX_CONCURRENCY`) queues requests.
+4. Each chunk is checked (non-empty, finite samples), trimmed of leading and
+   trailing silence (50 ms margin kept) and given 10 ms fades. Chunks are
+   joined with `TTS_SENTENCE_PAUSE_MS` of silence.
+5. Tempo (if speed ≠ 1) and resampling (if a rate was requested) run through
+   an FFmpeg filter graph in PyAV, then the audio is encoded in memory. No
+   temporary files are written.
+6. `CancellationToken` is checked before every chunk. The whole request is
+   bounded by `TTS_TIMEOUT_SECONDS`. A chunk already running in a thread
+   finishes in the background, and the lock keeps it from overlapping the
+   next request.
+
+`POST /tts/chat` calls the unchanged Phase 2 `ConversationService.chat()`,
+then speaks `reply.content`. It validates the voice before calling the LLM,
+and returns the text even when speech fails.
+
+### Prepared for real-time calls
+
+- `CancellationToken`: barge-in stops generation at the next chunk boundary
+  (`TTSCancelledError`).
+- `AudioFrame` (PCM s16le + the sentence it speaks + sequence number) and
+  `SpeechStream` (async iterator with `cancel()`) define live playback.
+  `open_stream()` raises `TTSStreamingNotSupportedError` today.
+- `VoiceControls.streaming` lets the API refuse streaming honestly
+  (`/tts/stream` → 501) until a provider supports it.
+- Phase 2 `chat_stream()` already yields one checked sentence at a time,
+  which fits sentence-level synthesis.
+
+## Real-time voice conversation (Phase 5)
+
+```
+app/realtime/
+  vad.py          Silero VAD v6 (ONNX from faster-whisper): one shared model, per-stream LSTM state
+  endpointing.py  frames + probabilities → SpeechStarted / SpeechEnded(utterance); "looks unfinished" check
+  engine.py       VoiceSession: state machine, turn processing, barge-in, silence, errors
+  ports.py        what the engine needs: Transcriber, Brain, Speaker
+  adapters.py     ports implemented with STTService, ConversationService, TTSService
+  events.py       EventRecord → conversation_events (batched, best effort)
+  runtime.py      shared VAD model, event sink, open sessions
+api/v1/endpoints/realtime.py   WebSocket /realtime/ws, /realtime/health, /realtime/events
+```
+
+The engine is independent of the transport. Audio goes in through
+`feed_audio()` and client events through `handle_client_event()`. Everything
+for the client comes out of an `outbox` queue, which the WebSocket handler
+writes. Tests drive the same class directly.
+
+### Timing is audio time
+
+The endpointer counts frames, not wall-clock time. "800 ms of silence"
+means 25 silent frames received, whatever the network jitter, and the tests
+are deterministic. Only playback (waiting for the browser) uses the clock,
+with a grace timeout in case the browser never confirms.
+
+### One turn
+
+1. The endpointer reports `SpeechEnded`. The utterance includes 300 ms of
+   pre-roll and 200 ms of trailing silence.
+2. `PROCESSING`: the utterance is transcribed in memory (`STTProvider.transcribe_samples`,
+   no temporary file).
+3. An empty transcript is ignored. A transcript that "looks unfinished" puts
+   the turn in `_pending` and goes back to `LISTENING` for `incomplete_wait_ms`.
+   If speech resumes, the audio is joined and transcribed again. If not, the
+   stored text is answered.
+4. `ConversationService.chat()` (Phase 2, unchanged behaviour) answers with
+   the conversation's memory. Its new `before_commit` hook lets the engine
+   withdraw the turn up to the moment it is saved.
+5. The reply is split into sentences. Each is synthesized and sent as soon
+   as it is ready, so sentence 1 plays while sentence 2 is generated. The
+   state becomes `AI_SPEAKING` with the first audio.
+6. When the browser confirms the last sentence ended, or the expected end +
+   grace passed, the state is `LISTENING` again.
+
+### Never talking over the customer
+
+- **Speech starts during `PROCESSING`** (nothing played yet): the turn is
+  *withdrawn*. Its task is cancelled if it has not started saving. If it was
+  already saved, the exchange is deleted again
+  (`ConversationStore.discard_exchange`). Its audio becomes the start of the
+  next utterance. The next reply waits until the withdrawal is done.
+- **Speech starts during `AI_SPEAKING`** (barge-in):
+  - the endpointer is in strict mode while the AI talks (higher threshold,
+    `barge_in_min_ms`);
+  - the engine sends `stop_playback` and cancels the `CancellationToken`;
+  - the Qwen3 provider checks that token in a forward pre-hook, so the
+    generation loop stops within one step;
+  - `ConversationStore.record_interruption` replaces the saved reply with the
+    sentences the browser reported as started, and keeps the full reply in
+    `meta.full_reply`;
+  - the next turn's reply waits for that update, so its context matches what
+    the customer heard.
+
+### Memory
+
+Unchanged from Phase 2: every voice turn is a normal exchange in a
+`conversations` row (new channel value `voice`). The context window is
+`AI_CONTEXT_MESSAGES`. A browser can reconnect with `conversation_id` to
+continue.
+
+### Event log
+
+The `conversation_events` table has these columns:
+
+| Column | Meaning |
+| --- | --- |
+| `position` | identity column, gives the order |
+| `session_id` | |
+| `conversation_id` | FK, cascade |
+| `turn` | |
+| `event_type` | |
+| `state` | |
+| `duration_ms` | |
+| `data` | JSONB |
+
+Event types:
+
+- `session_started` / `session_ended`;
+- `customer_speech_started` / `customer_speech_ended`;
+- `stt_completed`, `no_words`, `waited_for_more`;
+- `ai_response_received`;
+- `tts_started` / `tts_completed`;
+- `ai_interrupted`, `turn_withdrawn`;
+- `customer_silent`;
+- `playback_failed`, `playback_unconfirmed`;
+- `unexpected_state`, `error`.
+
+Events hold sizes, timings and codes, never the words. Writes are queued and
+flushed every 0.5 s from a background task. A failed write is logged and
+dropped; the conversation goes on.
+
+### Limits of this design
+
+- Turn detection is silence-based plus a word-list heuristic. There is no
+  trained end-of-turn model.
+- Whisper runs once per turn on the whole utterance (no partial transcripts
+  while speaking).
+- Interruption is decided on the server, so it adds a network hop and needs
+  300 ms of speech. Echo is left to the browser's echo cancellation, plus the
+  strict threshold; headphones are recommended.
+- One process holds the sessions in memory (`CONV_MAX_SESSIONS`). The TTS
+  model handles one generation at a time.
+
+## Product knowledge / RAG (Phase 6)
+
+```
+app/knowledge/
+  schemas.py     product, offer, FAQ, import, search and health models (validation)
+  importers.py   JSON/CSV → products; PDF (pypdf), DOCX (python-docx), TXT/MD → document text
+  text.py        cleaning, chunking, money masking, keyword tokens
+  embeddings.py  OllamaEmbedder: POST /api/embed on OLLAMA_BASE_URL (bge-m3)
+  index.py       VectorIndex: in-memory NumPy matrix of unit vectors + keyword scores
+  facts.py       fact sheet from a product row: current price/offers/stock, or "needs confirming"
+  service.py     KnowledgeService: CRUD, import, reindex, search, health (sync DB in threads)
+  retriever.py   ProductKnowledgeRetriever: the Phase 2 KnowledgeRetriever interface
+  runtime.py     wiring; the retriever is passed into the AI runtime at startup
+```
+
+### Two kinds of data
+
+- **Authoritative**: price, currency, offers, stock. These are read from
+  `products` when the question is asked and turned into a fact sheet. They
+  are never embedded, so a stale vector cannot leak a stale price.
+- **Searchable**: description, features, specifications, FAQs, limitations
+  and imported documents. These become `knowledge_chunks` with embeddings.
+  Search only decides *which* products and text are relevant.
+
+### Vector storage
+
+Phase 6 found no vector database in the project. Embeddings go into a
+`real[]` column of PostgreSQL, which is already there. Similarity search
+runs in process:
+
+- `VectorIndex` holds one NumPy matrix of unit vectors;
+- a query is one matrix-vector product;
+- the index reloads when a cheap signature of the tables changes
+  (counts + max timestamps), and writes in this process invalidate it.
+
+This is fine up to tens of thousands of chunks. Past that, install pgvector
+and replace `VectorIndex.search` with an SQL `ORDER BY embedding <=> :q`.
+The interfaces stay the same.
+
+Chunks remember their `embedding_model`. After a model change they count as
+pending until reindexed, and vectors of a different model or dimension are
+never compared.
+
+### Retrieval → prompt → guardrails
+
+`ConversationService._prepare` calls
+`retrieve(text, conversation_id, history)`. A failure is logged and the turn
+continues without knowledge. The retriever returns `KnowledgeSnippet`s of
+three kinds:
+
+| Kind | Content |
+| --- | --- |
+| `fact` | A fact sheet. It carries the exact prices, discount percentages and in-stock flag it allows. |
+| `excerpt` | An FAQ or document chunk, amounts masked. |
+| `note` | "Ask which product", or "nothing matches". |
+
+`build_system_prompt` renders them in separate sections, so facts are never
+mixed with explanations.
+
+`VerifiedFacts.from_snippets` gives the `ResponseShaper` the allowed values.
+Each sentence is checked against them, in streaming and in normal replies.
+Without catalogue snippets the Phase 2 rules apply unchanged.
+
+**Follow-ups.** The previous reply's `knowledge_sources` marks the *primary*
+product. If the new message names no product, that product is used, and its
+name is added to the search text of short or referring questions.
+
+**Voice.** The Phase 5 engine calls the same `ConversationService.chat`, so
+voice turns get the same knowledge and guardrails. Retrieval (~50 ms) runs
+inside the AI step of the turn.
+
+### Data model (Phase 6)
+
+**products**
+
+| Column | Notes |
+| --- | --- |
+| `id` | |
+| `organization_id` | |
+| `sku` | UNIQUE |
+| `name` | |
+| `name_key` | UNIQUE, lower-case |
+| `category` | indexed |
+| `description` | |
+| `features` | JSONB |
+| `specifications` | JSONB |
+| `price` | numeric(12,2) |
+| `currency` | |
+| `price_updated_at` | |
+| `offers` | JSONB |
+| `stock_status` | enum |
+| `stock_quantity` | |
+| `stock_updated_at` | |
+| `faqs` | JSONB |
+| `limitations` | JSONB |
+| `related` | JSONB |
+| `is_active` | |
+| `content_hash` | |
+| timestamps | |
+
+**knowledge_documents**
+
+| Column | Notes |
+| --- | --- |
+| `id` | |
+| `organization_id` | |
+| `product_id` | FK, SET NULL |
+| `title` | |
+| `filename` | |
+| `doc_type` | enum: pdf, docx, text |
+| `content` | pages separated by `\f` |
+| `content_hash` | indexed |
+| `size_bytes` | |
+| `pages` | |
+| timestamps | |
+
+**knowledge_chunks**
+
+| Column | Notes |
+| --- | --- |
+| `id` | |
+| `product_id` | FK, CASCADE |
+| `document_id` | FK, CASCADE |
+| `kind` | enum: overview, features, specifications, faq, limitations, document |
+| `position` | |
+| `page` | |
+| `text` | |
+| `embedding` | real[] |
+| `embedding_model` | |
+| `created_at` | |
+
 ## Data model
 
 ```
@@ -285,15 +585,37 @@ created_at / updated_at                     created_at
   proxy, which streams the body to the backend unchanged. The page can send
   a transcript to a Playground conversation; "Open in AI Playground" stores
   that conversation id where the Playground looks for it.
+- **Text to Speech** (`/voice`) calls `/api/tts/[...path]`. It plays and
+  downloads the returned audio from a `blob:` URL. Accent and gender choices
+  the model lacks are shown disabled as "not available".
+- **Live Conversation** (`/conversation`) opens a WebSocket straight to the
+  backend, because Next.js route handlers cannot proxy WebSockets.
+  `/api/realtime/config` gives the address from `BACKEND_PUBLIC_URL`.
+  `public/worklets/pcm-capture.js` (an AudioWorklet) downsamples the
+  microphone to 16 kHz 16-bit PCM in 64 ms pieces. `VoiceClient` plays the
+  WAV sentences in order, reports start/end of each, and drops everything
+  queued on `stop_playback`.
+- **Products** (`/products`) uses the `/api/products/[[...path]]` and
+  `/api/knowledge/[...path]` proxies. Imports stream through unchanged. The
+  page lists and edits products, imports files, and shows the knowledge
+  health. Its search box shows exactly the facts and text the agent would be
+  given. The AI Playground marks replies that used the catalogue ("From
+  catalogue: …").
 - No sample data, fake metrics or simulated calls are shown anywhere.
 
 ## Extension points for later phases
 
 | Need | Where it goes |
 | ---- | ------------- |
-| Product knowledge / RAG (Phase 6) | implement `KnowledgeRetriever` in `app/ai/knowledge.py` and pass it in `app/ai/runtime.py`. Snippets reach the prompt, and the price, warranty and stock rules relax only for turns that have verified snippets. |
+| Larger catalogues | pgvector for `knowledge_chunks.embedding`; replace `VectorIndex.search` with SQL |
+| Another embedding model | set `KNOWLEDGE_EMBEDDING_MODEL` (any Ollama embedding model) and reindex with `force` |
+| Scanned PDFs | an OCR step in `importers.parse_document` |
+| Per-tenant catalogues | `organization_id` is already on products and documents; filter in `KnowledgeService` once authentication exists |
 | Another LLM backend | a new `LLMProvider` in `app/ai/providers/`, selected by `AI_PROVIDER` |
-| Voice output (TTS) | consume `ConversationService.chat_stream()`: each `delta` is a finished, checked sentence |
+| Telephone calls (SIP) | a transport that feeds `VoiceSession.feed_audio()` with 8 kHz→16 kHz call audio and plays its `audio` events; the engine does not depend on WebSockets |
+| Lower latency | a faster or GPU TTS behind `TTSProvider`; start TTS from `chat_stream()` sentences; a streaming STT behind `Transcriber` |
+| Better end-of-turn detection | replace `looks_incomplete()` / the `Endpointer` rules with a trained turn-detection model |
+| Another TTS engine | a new `TTSProvider` in `app/tts/providers/`, selected by `TTS_PROVIDER`; list only voices verified on that model |
 | Live call transcription | implement `STTProvider.open_stream()` / `StreamingSession` in `app/stt/providers/` |
 | Another STT engine | a new `STTProvider`, selected by `STT_PROVIDER` in `app/stt/runtime.py` |
 | New REST resource | `models/` + migration, `schemas/`, `services/`, `api/v1/endpoints/`, register in `api/v1/router.py` |

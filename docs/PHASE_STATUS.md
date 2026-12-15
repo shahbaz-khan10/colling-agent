@@ -4,11 +4,388 @@
 | ----- | ----- | ------ |
 | 1 | Project foundation | Complete (2026-12-15) |
 | 2 | Open-source AI brain & conversation intelligence | Complete (2026-12-15) |
-| 3 | Speech-to-text (STT) engine | **Complete (2026-12-15)** |
-| 4+ | Not started | — |
+| 3 | Speech-to-text (STT) engine | Complete (2026-12-15) |
+| 4 | Human-like text-to-speech (TTS) engine | Complete (2026-12-15), with the voice and speed limits below |
+| 5 | Real-time human-like conversation engine | Complete (2026-12-15); response time on CPU is far from natural (below) |
+| 6 | Product intelligence & RAG | **Complete (2026-12-15); Docker image not rebuilt yet (below)** |
+| 7+ | Not started | — |
 
 Verified on Windows 10, Docker 29.9.3 / Compose v5.7.0, Python 3.12.10,
 Node 26.13.1, Ollama 0.40.22, NVIDIA RTX 3050 (8 GB). Branch `calling_agent`.
+
+---
+
+## Phase 6 — Product intelligence & RAG
+
+### What existed and was reused
+
+| Existing piece | How Phase 6 uses it |
+| --- | --- |
+| `KnowledgeRetriever` interface (Phase 2) | Now has a real implementation. |
+| `ConversationService` | Unchanged except for passing history and recording sources. |
+| Memory | Unchanged. |
+| Guardrails | Extended with value checks. |
+| PostgreSQL | Stores products and embeddings. |
+| Ollama | Embeddings: `bge-m3` was already installed. |
+| STT, TTS, the voice engine | Unchanged; they get product answers through the same service. |
+
+There was no vector database and no embedding code, so none was replaced.
+
+### Completed
+
+- **Catalogue**:
+  - `products` table with every requested field;
+  - validation and case-insensitive unique names and SKUs;
+  - automatic "confirmed at" dates for price and stock.
+- **Imports**:
+  - JSON and CSV products (upsert, dry run, all-or-nothing with row errors);
+  - PDF, DOCX, TXT and MD documents (cleaned, chunked with page numbers,
+    optionally attached to a product, duplicates detected).
+- **RAG pipeline**:
+  - chunking, `bge-m3` embeddings via Ollama, storage in PostgreSQL `real[]`;
+  - in-memory cosine + keyword search, keyword fallback when embeddings are down;
+  - product resolution (named, follow-up, search);
+  - fact sheets from live rows, excerpts, notes;
+  - prompt sections and value-checked guardrails;
+  - sources saved with every reply and returned by `/ai/chat`.
+- **Honesty rules**:
+  - no price older than 90 days, no expired or future offers, no stock older
+    than 7 days;
+  - missing data is stated as missing;
+  - amounts inside documents are masked;
+  - spelled-out prices ("seventy-nine dollars") are checked too.
+- **API**: `POST/GET /products`, `GET/PUT/DELETE /products/{id}`,
+  `POST /products/import`, `POST /knowledge/search`, `POST /knowledge/reindex`,
+  `GET /knowledge/health`, `GET/DELETE /knowledge/documents`.
+- **Frontend**:
+  - **Products** page: list, add and edit form with offers, import with row
+    errors, documents, knowledge health, reindex, and a "test a customer
+    question" panel;
+  - a dashboard status row;
+  - "From catalogue" labels in the AI Playground.
+- **Migration**: `adc7ad63648b`. Up, down and up were tested, and
+  `alembic check` is clean.
+
+### Tests executed and results
+
+| Check | Result |
+| ----- | ------ |
+| Backend `pytest` (real PostgreSQL, Ollama, Whisper, Qwen3-TTS, bge-m3) | **316 passed** (262 earlier + 54 Phase 6) |
+| `pytest -m "not db and not ollama and not stt and not tts"` | 247 passed |
+| Phase 6 + realtime API tests, 3 runs in a row | 69 passed each run |
+| `test_knowledge_integration.py` (real qwen3.5 4B + bge-m3) | passed, twice |
+| Frontend typecheck + production build (includes `/products`) | passed |
+| Playwright, desktop + mobile (mocked backend) | 52 passed (16 new) |
+| Real browser run, unmocked | CSV import, search (70 ms), Playground answers with correct price and offer; no console errors |
+| TTS reads a catalogue price | "$79.99 … $71.99 … 10%" synthesized and transcribed back exactly |
+
+The twelve requested test areas, and the tests that cover them:
+
+| # | Area | Tests |
+| --- | --- | --- |
+| 1 | Add product | `test_add_product_stores_it_and_generates_embeddings`, `test_duplicate_and_invalid_products_are_rejected` |
+| 2 | Update product | `test_update_changes_price_and_rebuilds_chunks_only_for_content` |
+| 3 | CSV import | `test_csv_import_creates_then_updates_products`, `test_invalid_import_stores_nothing_and_lists_every_problem`, `test_csv_rows_are_parsed_into_products` |
+| 4 | PDF import | `test_pdf_import_is_chunked_attached_and_searchable`, `test_pdf_docx_and_text_documents_are_read` |
+| 5 | Embeddings | `test_add_product_…`, `test_embedding_outage_saves_data_and_reindex_completes_it` |
+| 6 | Search | `test_search_finds_the_relevant_product_and_its_live_facts`, `test_keyword_search_works_without_embeddings` |
+| 7 | Answering | `test_product_question_is_answered_from_catalogue_facts` |
+| 8 | Unknown questions | `test_unknown_question_gets_an_honest_no_match_note` |
+| 9 | Invented prices | `test_invented_price_and_discount_are_replaced`, `test_claims_must_match_catalogue_values` |
+| 10 | Outdated/missing | `test_outdated_price_expired_offer_and_old_stock_are_not_current`, `test_missing_price_is_stated_as_missing` |
+| 11 | Follow-ups | `test_follow_up_questions_stay_on_the_product_being_discussed`, `test_unclear_question_asks_which_product` |
+| 12 | RAG + Ollama | `test_real_product_conversation` (real models), `test_voice_turn_answers_from_the_product_catalogue` (voice engine) |
+
+### Example (real models, test products created and deleted by the test)
+
+| Customer | Agent |
+| --- | --- |
+| Which of your earbuds are good for running? | Our AeroRun Earbuds are designed specifically for running with secure ear hooks. They have a 10% winter sale price of $71.99 and are currently in stock. |
+| How much are they? | They are $79.99, but the winter sale brings them down to $71.99. |
+| Can I swim with them? | No, they are only sweat and rain resistant, not for swimming. |
+| What would you suggest for long flights? | … the StudioMax Headphones because they have active noise cancelling and 30 hours of battery life. However, they are currently out of stock. |
+| How much is the PulseFit watch? (price 400 days old) | The current price for the PulseFit Watch needs to be confirmed, as the record price is out of date. |
+| What is the warranty on the AeroRun? (not in the data) | I do not have information on the warranty for the AeroRun. |
+
+Timings:
+
+- retrieval: 41-63 ms per question;
+- whole text turn: 0.6-1.5 s;
+- embedding a 5-chunk product: 120-390 ms.
+
+### Bugs found and fixed while testing
+
+| Bug | Fix |
+| --- | --- |
+| Re-importing an unchanged CSV counted rows as updated, because `199` ≠ `199.00` as text. | Values are compared as typed values. |
+| Unset list fields hashed differently before and after insert, so chunks were re-embedded needlessly. | Hashing normalizes them. |
+| The type word in a name ("Headphones") was treated as naming that product. | Only model words count as aliases. |
+| A shared brand prefix ("Kbtest …") hid the model word. | Aliases use the first name word no other product shares. |
+| Follow-ups after an answer about two products lost the topic. | Replies now mark a primary product. |
+| The prompt's own example price matched a real price. | Removed. |
+| "Never in words" conflicted with phone mode. | Removed; the guardrails parse spelled-out prices. |
+| The stale price date was read aloud. | Removed from the fact sheet. |
+| On mobile the products table hid the Edit button. | Columns are hidden on small screens. |
+
+### Known limitations
+
+- **Docker image not rebuilt.** The disk had 0.2-5 GB free during this
+  phase. The running Docker backend still has the Phase 5 code. Because the
+  database is already at migration `adc7ad63648b`, its `alembic upgrade` will
+  fail on restart until it is rebuilt: `docker compose up -d --build backend`.
+  Free disk space first.
+- Answers keep the model's wording. Only prices, percent discounts, stock and
+  warranty are value-checked. Dates and other paraphrases are not. In one run
+  the model said "until the end of this year" for an offer ending on 31 January.
+- Product resolution uses names, model words and similarity. Two products
+  with near-identical descriptions are handled by asking, but a vague question
+  can still pick the wrong one, and a follow-up keeps only one product as the
+  topic.
+- The in-memory index suits tens of thousands of chunks per process; larger
+  catalogues need pgvector.
+- There is no OCR for scanned PDFs. Tables inside PDFs are read as plain text.
+- `related` products are matched by exact name or SKU; unknown names are ignored.
+- There are no organizations or authentication yet: one shared catalogue.
+- Voice answers still take 9-17 s on CPU TTS (Phase 5). Retrieval adds ~50 ms.
+
+---
+
+## Phase 5 — Real-time conversation engine
+
+### Completed
+
+- **Speech detection**:
+  - streaming Silero VAD v6, from the ONNX file bundled with faster-whisper,
+    so nothing new is downloaded;
+  - an audio-time endpointer with minimum speech length, pre-roll,
+    end-of-speech silence, hysteresis, a maximum length and a stricter mode
+    while the AI talks;
+  - extra waiting when the transcript looks unfinished.
+- **Turn-taking**:
+  - the `VoiceSession` state machine (`idle`, `listening`, `customer_speaking`,
+    `processing`, `ai_speaking`, `interrupted`), with checked transitions;
+  - when the customer keeps talking before the reply is played, the turn is
+    withdrawn: nothing is said, nothing is kept in memory, and the audio is
+    joined to the next utterance.
+- **Barge-in**:
+  - the browser stops at once;
+  - Qwen3-TTS generation is cancelled mid-sentence (new forward-hook cancel in
+    the provider);
+  - memory keeps only what was heard.
+- **Memory**: the Phase 2 `ConversationService` is unchanged except for a
+  `before_commit` hook. The store has `discard_exchange` and
+  `record_interruption`. There is a new conversation channel, `voice`.
+- **Errors**:
+  - STT, AI or timeout: a short spoken apology;
+  - TTS failure: the reply is shown as text;
+  - no words, bad client messages, unconfirmed playback, a dropped
+    connection: handled without ending the conversation.
+- **Silence**: a check-in, then the session ends.
+- **Event log**: the `conversation_events` table (migration `31735b33c21b`),
+  `GET /api/v1/realtime/events`, no spoken words stored.
+- **API**: WebSocket `/api/v1/realtime/ws` (origin-checked, session limit),
+  `GET /api/v1/realtime/health`.
+- **Frontend**:
+  - the **Live Conversation** page: microphone capture (AudioWorklet,
+    16 kHz PCM), sentence playback queue, state badge, live transcript,
+    response times and event log;
+  - a dashboard status row and a navigation item.
+- **Reused, not rebuilt**:
+  - STT (`STTService`, plus in-memory `transcribe_samples`);
+  - `ConversationService`/memory/guardrails;
+  - `TTSService`;
+  - `split_sentences`;
+  - Silero from faster-whisper.
+
+### Tests executed and results
+
+| Check | Result |
+| ----- | ------ |
+| Backend `pytest` (real PostgreSQL, Ollama, Whisper, Qwen3-TTS) | **262 passed** (213 earlier + 49 Phase 5) |
+| `pytest -m "not db and not ollama and not stt and not tts"` | 217 passed |
+| Engine + WebSocket tests (fakes), run 5 times in a row | 47 passed each run |
+| Real end-to-end engine tests (`test_realtime_integration.py`) | 2 passed |
+| `alembic upgrade` / `downgrade -1` / `upgrade`, `alembic check` | ok, no drift |
+| Frontend typecheck + build (17 pages) | passed |
+| Playwright, desktop + mobile, Chrome fake microphone, mocked engine | 36 passed (12 STT + 12 TTS + 12 conversation) |
+| Real browser run, unmocked (customer voice from a WAV fed as the microphone) | see below; no console errors |
+| Docker stack after rebuild | healthy; voice engine `degraded` (no TTS), a real spoken question answered as text; foreign origin refused |
+
+The ten scenarios asked for, and the tests that cover them:
+
+| # | Scenario | Test |
+| --- | --- | --- |
+| 1 | Complete sentence | `test_complete_sentence_gets_one_spoken_reply` |
+| 2 | Brief pause | `test_brief_pause_does_not_end_the_turn` |
+| 3 | Question | `test_question_is_answered_without_waiting_for_more` |
+| 4 | Slow speaker | `test_slow_speaker_*`, `test_unfinished_sentence_*` |
+| 5-6 | Interruption, AI stops | `test_customer_interrupts_and_ai_stops_at_once`, plus the real `test_real_barge_in_stops_speech_quickly` |
+| 7 | Memory | `test_ai_remembers_previous_answers`, plus the database test `test_memory_carries_across_voice_turns` |
+| 8 | STT error | `test_stt_error_is_reported_and_conversation_continues` |
+| 9 | Slow AI | `test_ai_timeout_apologises_and_saves_nothing` |
+| 10 | Silence | `test_silent_customer_is_prompted_then_session_ends` |
+
+### Measured latency (real models, this machine)
+
+Setup:
+- Whisper `small` and Ollama `qwen3.5:4b` run on the GPU;
+- Qwen3-TTS 0.6B runs on the CPU in bf16;
+- the end of speech is detected 800 ms after the last word.
+
+| Run | STT | AI | First sentence TTS | End of speech → first audio |
+| --- | --- | --- | --- | --- |
+| engine test, turn 1 | 263 ms | 831 ms | 12.3 s | 13.4 s |
+| engine test, turn 2 (joined message) | 755 ms | 655 ms | 15.9 s | 17.3 s |
+| browser, turn 1 | 525 ms | 4.2 s | 8.5 s | 13.3 s (heard in browser 13.3 s) |
+| browser, turn 2 | 511 ms | 424 ms | 7.8 s | 8.7 s (heard 8.8 s) |
+
+Other measurements:
+- **Barge-in:** stop sent 582 ms after the customer started talking (real
+  engine test, includes the 300 ms minimum).
+- **TTS cancellation:** generation stopped 97 ms after cancel.
+- **VAD:** 0.09 ms per 32 ms frame.
+
+What the browser run showed:
+- A 600 ms pause inside a sentence did not split it.
+- A long synthesizer pause after "fifty dollars." did split the turn. The
+  engine withdrew the half turn and answered both sentences as one message.
+- The interruption stopped the agent after its first sentence; memory kept
+  only that sentence.
+- After 10 s of silence came "Sorry, are you still there?".
+
+### Known limitations
+
+- **Too slow for a natural conversation.** The customer waits 9-17 s for the
+  first word. It is all CPU TTS: about 2.7× real time, and the first sentence
+  is often long. A GPU with free memory for TTS, or a faster TTS engine, is
+  needed before telephony. Not fixed here: the GPU is occupied by Ollama and
+  another LLM server.
+- End-of-turn detection uses silence and a word list (`looks_incomplete`),
+  not a trained model. A very long thinking pause (> 0.8 s + 1.2 s) can still
+  end the turn early. If the customer then keeps talking before the reply
+  is played, the turn is withdrawn and joined, but the reply is delayed.
+- No partial transcripts while the customer speaks (Whisper runs once per turn).
+- Echo: the browser's echo cancellation plus a stricter barge-in threshold.
+  Speakers without headphones may still trigger false interruptions.
+- Docker stack: text-only answers (no TTS there, see Phase 4).
+- One backend process holds the sessions (`CONV_MAX_SESSIONS=2`). TTS
+  serves one generation at a time, so two simultaneous voice sessions wait
+  for each other.
+- Phase 2 observation, seen again: answers sometimes claim availability
+  ("available in our catalog") without product data. The guardrails do not
+  catch this; it is for the product-knowledge phase.
+
+---
+
+## Phase 4 — Text-to-speech
+
+### Decisions taken with the user
+
+| Question | Decision | Why |
+| -------- | -------- | --- |
+| Model / hardware | Qwen3-TTS **0.6B** CustomVoice, **CPU** PyTorch | C: had ~11 GB free (98% full). GPU memory was 7.3/8 GB in use by Ollama and a separate llama-server. |
+| Female / British voices | Expose **only the voices the model has** | The model has 2 native English speakers, both male. |
+| Docker | TTS in the **local backend only** | The torch image layer would cost ~2 GB more disk. |
+
+### Completed
+
+- `app/tts/`:
+  - a provider interface with honest capability flags (`VoiceControls`) and verified voice profiles;
+  - a Qwen3-TTS provider (offline loading, warm-up, BF16 on capable CPUs, inference lock);
+  - a CosyVoice 3 placeholder provider;
+  - in-memory audio post-processing (trim, fades, tempo, resample) and encoding to WAV, MP3 and PCM;
+  - `TTSService` with validation, sentence chunking, concurrency limit, timeout and cancellation;
+  - a model download CLI.
+- Endpoints:
+  - `POST /api/v1/tts/synthesize` (JSON+base64 or raw audio);
+  - `POST /api/v1/tts/chat` (Phase 2 AI reply → speech, same conversation memory);
+  - `POST /api/v1/tts/stream` → honest **501**;
+  - `GET /api/v1/tts/health`, `GET /api/v1/tts/voices`.
+- Interfaces for later barge-in: `CancellationToken`, `AudioFrame`, `SpeechStream`.
+- Frontend:
+  - **Text to Speech** page: own text or AI reply; accent/gender filters with
+    unavailable options disabled; voice; speed; WAV/MP3; player; download;
+    timings and real-time factor; loading/error states; model status;
+  - dashboard status row and navigation item.
+
+### What the models really support (checked in model card, config.json and qwen-tts 0.1.1 source)
+
+- English speakers: `aiden` (American male, per the model card) and `ryan`
+  (male, accent not stated). There are **no English female and no British
+  voices**, so the requested American-female, British-male and
+  British-female profiles are reported as unavailable.
+- 0.6B: no style instructions; neither size has speed or pitch parameters.
+  Speed is applied afterwards with FFmpeg `atempo`.
+- The qwen-tts package has no streaming audio output, so streaming is refused (501), not simulated.
+
+### Tests executed and results
+
+| Check | Result |
+| ----- | ------ |
+| Backend `pytest` (real PostgreSQL, Ollama, Whisper, Qwen3-TTS) | **213 passed** (156 earlier + 57 Phase 4) |
+| `pytest -m "not db and not ollama and not stt and not tts"` | 176 passed |
+| `pytest -m "tts or stt"` (real models) | 5 passed |
+| `alembic check` | no changes (no new tables) |
+| Frontend typecheck + build (16 pages) | passed |
+| Playwright (desktop + mobile, mocked backend) | 24 passed (12 STT + 12 TTS) |
+| Real API on the local backend | both voices, WAV/MP3/8 kHz PCM, speed 0.9, AI→TTS, 422/501 errors: all as expected |
+| Real UI run (desktop + mobile, unmocked) | audio generated, playable, duration matches; AI reply spoken; no console errors |
+| Docker stack after rebuild | healthy; STT works; TTS correctly reports "qwen-tts not installed" |
+| Temp-file check / secret scan | 0 files left / 0 hits |
+
+The mocked tests prove validation and wiring only. No test measures how
+natural the voice sounds.
+
+### Real synthesis results (CPU, bfloat16, 0.6B)
+
+Each output was transcribed back with Whisper `small` to check intelligibility:
+
+| Voice | Text | Audio | Generation | RTF | Whisper heard |
+| ----- | ---- | ----- | ---------- | --- | ------------- |
+| aiden | "Good afternoon! I'm calling from the customer care team. Is now a good time to talk?" | 5.12 s | 13.7 s | 2.68 | identical |
+| ryan | "Would you like me to send you the details by email, or would you prefer a quick call tomorrow?" | 4.44 s | 13.0 s | 2.93 | identical |
+| aiden | "Your order number is 4 5 7 2, and it was placed on March 3rd." | 4.54 s | 12.3 s | 2.70 | "…4572…March 3rd." |
+| aiden (AI reply) | "Yes, we do sell wireless headphones. What specific features are you looking for?" | — | 15.5 s (+3.8 s LLM) | — | identical |
+
+Other measurements:
+- float32 on the same CPU: RTF ~5.2, ~5.3 GB RAM. bfloat16: RTF 2.7–3.0, ~3.4 GB RAM.
+- Model load: ~11 s.
+- Time to first audio equals the full generation time, because there is no streaming.
+- GPU: not tested (VRAM occupied; CPU-only PyTorch installed).
+
+Audio samples from these runs were kept outside the repository; they were
+not committed.
+
+### Bugs found and fixed during validation
+
+- Installing `transformers` downgraded `huggingface_hub` to 0.36. In that
+  version "not cached" errors subclass `ValueError`, which the STT provider
+  read as "invalid model name". Model-name validation is now explicit.
+- The page's "Refresh voice model status" button label collided with the
+  "Voice" field for assistive technology and tests; it was renamed.
+
+### Known limitations
+
+- **Too slow for live calls on CPU** (≈3× real time). A GPU with free memory
+  (or a faster engine) is needed before Phase 5's real-time conversation.
+- Only two English voices, both male. American female and all British
+  voices need another model (e.g. voice cloning from consented recordings
+  with the Base model, or another engine).
+- Accent labels come from the publisher; no listening tests were run.
+- No streaming output; cancellation works only between sentence chunks.
+- TTS is not available in the Docker stack.
+- The sampled generation varies slightly between runs. In one benchmark run
+  Whisper heard "want" instead of "have".
+- Observation for Phase 2: one AI reply said "Yes, we do sell wireless
+  headphones" without product data. The guardrails do not treat this kind
+  of claim as unverified. Worth tightening with product RAG.
+
+### Disk and memory note
+
+Free space on C: fell to ~2.7 GB during this phase:
+- PyTorch and dependencies: ~2 GB;
+- Qwen3-TTS model: 2.4 GB;
+- Windows pagefile grew to 21 GB under memory pressure.
 
 ---
 

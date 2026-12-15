@@ -57,8 +57,40 @@ def _knowledge_block(snippets: list[KnowledgeSnippet]) -> str:
             "VERIFIED INFORMATION:\nNone is available yet. Treat every specific product "
             "detail (price, feature, warranty, stock, delivery, discount) as unknown."
         )
-    lines = "\n".join(f"- {s.text}" for s in snippets)
-    return f"VERIFIED INFORMATION (the only facts you may state):\n{lines}"
+    facts = [s for s in snippets if s.kind == "fact"]
+    excerpts = [s for s in snippets if s.kind == "excerpt"]
+    notes = [s for s in snippets if s.kind == "note"]
+    if not excerpts and not notes and not any(s.product_id for s in facts):
+        # Plain verified snippets (no catalogue structure).
+        lines = "\n".join(f"- {s.text}" for s in snippets)
+        return f"VERIFIED INFORMATION (the only facts you may state):\n{lines}"
+    parts: list[str] = []
+    if facts:
+        sheets = "\n\n".join(s.text for s in facts)
+        parts.append(
+            "VERIFIED INFORMATION from the product catalogue (the only product facts you may state; "
+            f"prices, offers and stock are current only as written here):\n{sheets}"
+        )
+    else:
+        parts.append("VERIFIED INFORMATION:\nNo catalogue product matches this question.")
+    if excerpts:
+        lines = "\n".join(f"- {s.text}" for s in excerpts)
+        parts.append(
+            "RELATED PRODUCT TEXT (background from product descriptions and documents; any price "
+            f"written in a document is not current and has been removed):\n{lines}"
+        )
+    if notes:
+        parts.append("NOTES:\n" + "\n".join(f"- {s.text}" for s in notes))
+    parts.append(
+        "HOW TO ANSWER PRODUCT QUESTIONS:\n"
+        "- Answer only what was asked, in a sentence or two. Do not read out the whole product description.\n"
+        "- Quote prices exactly as given above. Never round, estimate or combine them.\n"
+        "- Mention an offer or discount only if it is listed above as current. State stock only as written above.\n"
+        "- If a line says a detail is not available or needs to be confirmed, say exactly that.\n"
+        "- If the information is not above, say you don't have that information. Never guess.\n"
+        "- If it is unclear which product the customer means, ask which one."
+    )
+    return "\n\n".join(parts)
 
 
 def build_system_prompt(

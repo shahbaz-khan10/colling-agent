@@ -20,6 +20,8 @@ from app.ai.schemas import (
     ConversationList,
     ConversationRead,
     GuardrailRead,
+    KnowledgeSourceRead,
+    KnowledgeUsedRead,
     LatencyRead,
     MessageList,
     MessageRead,
@@ -40,6 +42,7 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 
 def _chat_response(turn: TurnResult) -> ChatResponse:
+    meta = turn.assistant_message.meta or {}
     usage = None
     if turn.result is not None and turn.result.usage is not None:
         u = turn.result.usage
@@ -59,6 +62,12 @@ def _chat_response(turn: TurnResult) -> ChatResponse:
             triggered=turn.outcome.guardrail_triggered,
             rules=turn.outcome.triggered_rules,
             truncated=turn.outcome.truncated,
+        ),
+        knowledge=KnowledgeUsedRead(
+            snippets=meta.get("knowledge_snippets", 0),
+            retrieval_ms=meta.get("knowledge_ms"),
+            products=meta.get("knowledge_products", []),
+            sources=[KnowledgeSourceRead.model_validate(s) for s in meta.get("knowledge_sources", [])],
         ),
     )
 

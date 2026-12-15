@@ -121,6 +121,82 @@ export async function GET() {
     }
   }
 
-  const report: StatusReport = { backend, database, ai, stt, system, checkedAt: new Date().toISOString() };
+  let tts: StatusReport["tts"] = { ...unknownDb, model: null, device: null };
+  if (backend.status === "ok") {
+    try {
+      const res = await fetchJson("/api/v1/tts/health");
+      const body = res.body as { ready?: boolean; model?: string; device?: string | null; message?: string | null };
+      if (body && typeof body.ready === "boolean") {
+        tts = {
+          status: body.ready ? "ok" : "error",
+          latencyMs: res.ms,
+          message: body.message ?? null,
+          model: body.model ?? null,
+          device: body.device ?? null,
+        };
+      }
+    } catch {
+      tts = { status: "error", latencyMs: null, message: "Speech generator health check did not respond", model: null, device: null };
+    }
+  }
+
+  let realtime: StatusReport["realtime"] = { ...unknownDb, vad: null };
+  if (backend.status === "ok") {
+    try {
+      const res = await fetchJson("/api/v1/realtime/health");
+      const body = res.body as { status?: string; message?: string | null; vad?: { detail?: string | null } };
+      if (body && typeof body.status === "string") {
+        realtime = {
+          // "degraded" = works, but answers as text because TTS is missing.
+          status: body.status === "unavailable" ? "error" : "ok",
+          latencyMs: res.ms,
+          message: body.message ?? null,
+          vad: body.vad?.detail ?? null,
+        };
+      }
+    } catch {
+      realtime = { status: "error", latencyMs: null, message: "Voice engine health check did not respond", vad: null };
+    }
+  }
+
+  let knowledge: StatusReport["knowledge"] = { ...unknownDb, model: null, products: null };
+  if (backend.status === "ok") {
+    try {
+      const res = await fetchJson("/api/v1/knowledge/health");
+      const body = res.body as {
+        status?: string;
+        embedding_model?: string;
+        embedding_error?: string | null;
+        active_products?: number;
+        pending_chunks?: number;
+      };
+      if (body && typeof body.status === "string") {
+        const pending = body.pending_chunks ?? 0;
+        knowledge = {
+          status: body.status === "ok" ? "ok" : "error",
+          latencyMs: res.ms,
+          message:
+            body.embedding_error ??
+            (pending > 0 ? `${pending} chunk(s) wait for embeddings: run reindex` : body.status === "disabled" ? "Disabled" : null),
+          model: body.embedding_model ?? null,
+          products: body.active_products ?? null,
+        };
+      }
+    } catch {
+      knowledge = { status: "error", latencyMs: null, message: "Knowledge health check did not respond", model: null, products: null };
+    }
+  }
+
+  const report: StatusReport = {
+    backend,
+    database,
+    ai,
+    stt,
+    tts,
+    realtime,
+    knowledge,
+    system,
+    checkedAt: new Date().toISOString(),
+  };
   return NextResponse.json(report, { headers: { "Cache-Control": "no-store" } });
 }

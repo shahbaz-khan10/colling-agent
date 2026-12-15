@@ -9,7 +9,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.runtime import register_ai_exception_handlers, start_runtime
+from app.knowledge.runtime import start_knowledge_runtime
 from app.stt.runtime import add_upload_limit, register_stt_exception_handlers, start_stt_runtime
+from app.realtime.runtime import start_realtime_runtime
+from app.tts.runtime import register_tts_exception_handlers, start_tts_runtime
 from app.api.v1.endpoints.health import health as health_endpoint
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
@@ -37,13 +40,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "ai_model": settings.ollama_model,
             },
         )
-        ai_runtime = await start_runtime(app, settings)
+        knowledge_runtime = await start_knowledge_runtime(app, settings)
+        ai_runtime = await start_runtime(app, settings, knowledge=knowledge_runtime.retriever)
         stt_runtime = await start_stt_runtime(app, settings)
+        tts_runtime = await start_tts_runtime(app, settings)
+        realtime_runtime = await start_realtime_runtime(app, settings)
         try:
             yield
         finally:
+            await realtime_runtime.aclose()
+            await tts_runtime.aclose()
             await stt_runtime.aclose()
             await ai_runtime.aclose()
+            await knowledge_runtime.aclose()
             dispose_engine()
             logger.info("Application stopped")
 
@@ -72,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     register_ai_exception_handlers(app)
     register_stt_exception_handlers(app)
+    register_tts_exception_handlers(app)
 
     # Unversioned probe for orchestrators; same payload as /api/v1/health.
     app.add_api_route(

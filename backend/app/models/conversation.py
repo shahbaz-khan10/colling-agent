@@ -35,6 +35,7 @@ class ConversationChannel(str, enum.Enum):
     PLAYGROUND = "playground"
     API = "api"
     PHONE = "phone"
+    VOICE = "voice"  # real-time voice conversation (Phase 5)
 
 
 class MessageRole(str, enum.Enum):

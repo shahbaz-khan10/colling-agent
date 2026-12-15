@@ -114,6 +114,109 @@ class Settings(BaseSettings):
     # Load the model at startup if it is already downloaded (never downloads).
     stt_preload_model: bool = True
 
+    # --- Text-to-speech (Phase 4) -----------------------------------------------
+    tts_provider: Literal["qwen3", "cosyvoice3"] = "qwen3"
+    # Folder name under TTS_MODEL_DIR, or an absolute path to a model folder.
+    tts_model: str = Field(default="Qwen3-TTS-12Hz-0.6B-CustomVoice", min_length=1)
+    tts_model_dir: str = "models/tts"
+    tts_device: Literal["auto", "cpu", "cuda"] = "auto"
+    # auto = float32 on CPU, bfloat16 on GPU.
+    tts_dtype: Literal["auto", "float32", "bfloat16", "float16"] = "auto"
+    tts_cpu_threads: int = Field(default=0, ge=0, le=64)
+    tts_default_voice: str = Field(default="aiden", min_length=1, max_length=64)
+    tts_default_speed: float = Field(default=1.0, ge=0.8, le=1.25)
+    tts_default_format: Literal["wav", "mp3", "pcm"] = "wav"
+    # Output sample rate; the model's native rate is used when 0.
+    tts_sample_rate: int = Field(default=0, ge=0, le=48_000)
+    tts_max_text_chars: int = Field(default=1000, ge=10, le=5000)
+    # Long text is synthesized in chunks of whole sentences up to this length.
+    tts_chunk_max_chars: int = Field(default=300, ge=50, le=1000)
+    tts_sentence_pause_ms: int = Field(default=180, ge=0, le=1000)
+    tts_timeout_seconds: float = Field(default=180.0, gt=0, le=1800)
+    tts_max_concurrency: int = Field(default=1, ge=1, le=4)
+    # Load the model at startup if it is already downloaded (never downloads).
+    tts_preload_model: bool = False
+
+    # --- Real-time conversation (Phase 5) ------------------------------------------
+    # Voice activity detection (Silero VAD, bundled with faster-whisper).
+    conv_vad_threshold: float = Field(default=0.5, gt=0, lt=1)  # speech probability to start
+    conv_vad_neg_threshold: float = Field(default=0.35, gt=0, lt=1)  # below this counts as silence
+    # Speech must last this long to count as the customer talking (filters clicks/coughs).
+    conv_min_speech_ms: int = Field(default=250, ge=60, le=2000)
+    # Silence that ends the customer's turn. Shorter pauses are treated as thinking pauses.
+    conv_end_silence_ms: int = Field(default=800, ge=200, le=5000)
+    # Audio kept from just before speech was detected, so first syllables are not cut.
+    conv_pre_roll_ms: int = Field(default=300, ge=0, le=1000)
+    # Hard limit on one customer turn; the turn is closed after this.
+    conv_max_utterance_s: float = Field(default=30.0, ge=3, le=120)
+    # Barge-in: customer speech must last this long while the AI talks (filters echo/noise).
+    conv_barge_in_min_ms: int = Field(default=300, ge=100, le=2000)
+    conv_barge_in_threshold: float = Field(default=0.6, gt=0, lt=1)
+    # If the transcript looks unfinished ("...and the"), wait this much longer for the rest.
+    conv_semantic_endpointing: bool = True
+    conv_incomplete_wait_ms: int = Field(default=1200, ge=0, le=5000)
+    # Optional pause before the AI answers (0 = answer as soon as ready).
+    conv_response_delay_ms: int = Field(default=0, ge=0, le=2000)
+    # Limit for transcription + AI reply of one turn.
+    conv_response_timeout_s: float = Field(default=30.0, ge=2, le=300)
+    # Customer silence after the AI finished: check in, then stop listening.
+    conv_silence_timeout_s: float = Field(default=10.0, ge=2, le=120)
+    conv_max_reprompts: int = Field(default=1, ge=0, le=5)
+    conv_reprompt_text: str = Field(default="Sorry, are you still there?", max_length=200)
+    conv_error_text: str = Field(
+        default="Sorry, I didn't catch that. Could you say it again?", max_length=200
+    )
+    conv_ai_error_text: str = Field(
+        default="Sorry, I'm having a little trouble right now. Could you say that again?", max_length=200
+    )
+    # If the client never confirms playback, assume it ended after audio length + this.
+    conv_playback_grace_s: float = Field(default=3.0, ge=0.5, le=30)
+    conv_max_sessions: int = Field(default=2, ge=1, le=20)
+
+    # --- Product knowledge / RAG (Phase 6) ------------------------------------------
+    # Embedding model served by the same Ollama (OLLAMA_BASE_URL). Never downloaded
+    # automatically: `ollama pull bge-m3`.
+    knowledge_enabled: bool = True
+    knowledge_embedding_model: str = Field(default="bge-m3", min_length=1)
+    knowledge_embedding_timeout: float = Field(default=30.0, gt=0, le=600)
+    knowledge_embedding_batch: int = Field(default=16, ge=1, le=256)
+    # Chunks returned by a search, and products whose catalogue facts go to the model.
+    knowledge_top_k: int = Field(default=5, ge=1, le=20)
+    knowledge_max_products: int = Field(default=3, ge=1, le=10)
+    # Cosine similarity a chunk needs to count as relevant (depends on the model).
+    knowledge_min_score: float = Field(default=0.45, ge=0, le=1)
+    knowledge_chunk_chars: int = Field(default=700, ge=200, le=4000)
+    # Prices / stock confirmed longer ago than this are not quoted as current.
+    knowledge_price_max_age_days: int = Field(default=90, ge=1, le=3650)
+    knowledge_stock_max_age_days: int = Field(default=7, ge=1, le=3650)
+    knowledge_default_currency: str = Field(default="USD", min_length=3, max_length=3)
+    knowledge_max_import_mb: float = Field(default=10.0, gt=0, le=200)
+    knowledge_max_import_rows: int = Field(default=2000, ge=1, le=100_000)
+
+    @field_validator("knowledge_default_currency")
+    @classmethod
+    def _validate_currency(cls, value: str) -> str:
+        value = value.strip().upper()
+        if not value.isalpha():
+            raise ValueError("must be a three-letter currency code such as USD")
+        return value
+
+    @field_validator("tts_sample_rate")
+    @classmethod
+    def _validate_tts_rate(cls, value: int) -> int:
+        if value not in (0, 8000, 16000, 22050, 24000, 44100, 48000):
+            raise ValueError("must be 0 (model rate) or one of 8000, 16000, 22050, 24000, 44100, 48000")
+        return value
+
+    @property
+    def tts_model_path(self) -> Path:
+        model = Path(self.tts_model)
+        if model.is_absolute():
+            return model
+        base = Path(self.tts_model_dir)
+        base = base if base.is_absolute() else _REPO_ROOT / base
+        return base / self.tts_model
+
     @field_validator("stt_language")
     @classmethod
     def _validate_stt_language(cls, value: str) -> str:

@@ -116,12 +116,14 @@ class FasterWhisperProvider(STTProvider):
         candidate = Path(self.model_name)
         if candidate.is_dir():
             return candidate if (candidate / "model.bin").is_file() else None
-        from faster_whisper.utils import download_model
+        from faster_whisper.utils import available_models, download_model
 
+        if "/" not in self.model_name and self.model_name not in available_models():
+            raise ValueError(
+                f"'{self.model_name}' is not a model name, a Hugging Face repo id or a local model folder"
+            )
         try:
             path = download_model(self.model_name, local_files_only=True, cache_dir=str(self.model_dir))
-        except ValueError:
-            raise
         except Exception:  # noqa: BLE001 - huggingface_hub raises several "not cached" types
             return None
         path_obj = Path(path)
@@ -252,6 +254,9 @@ class FasterWhisperProvider(STTProvider):
         from app.stt.audio import decode_pcm16k
 
         samples = decode_pcm16k(audio_path, max_duration_s=options.max_duration_s)
+        return self._transcribe_array(samples, options)
+
+    def _transcribe_array(self, samples: Any, options: TranscriptionOptions) -> TranscriptionResult:
         segments_iter, info = self._model.transcribe(
             samples,
             language=options.language,
@@ -293,13 +298,22 @@ class FasterWhisperProvider(STTProvider):
         )
 
     async def transcribe(self, audio_path: Path, options: TranscriptionOptions) -> TranscriptionResult:
+        return await self._run_locked(self._transcribe_sync, audio_path, options)
+
+    async def transcribe_samples(self, samples: Any, options: TranscriptionOptions) -> TranscriptionResult:
+        import numpy as np
+
+        array = np.asarray(samples, dtype=np.float32).reshape(-1)
+        return await self._run_locked(self._transcribe_array, array, options)
+
+    async def _run_locked(self, fn: Any, audio: Any, options: TranscriptionOptions) -> TranscriptionResult:
         await self.ensure_ready()
         try:
             await asyncio.wait_for(self._semaphore.acquire(), timeout=_BUSY_TIMEOUT_S)
         except TimeoutError:
             raise STTBusyError("The speech engine is busy. Try again shortly.") from None
         try:
-            return await anyio.to_thread.run_sync(self._transcribe_sync, audio_path, options)
+            return await anyio.to_thread.run_sync(fn, audio, options)
         except AppError:
             raise  # audio validation errors from decoding keep their own status
         except Exception as exc:  # noqa: BLE001

@@ -2,21 +2,32 @@
 
 An open-source, self-hosted platform for an AI outbound sales calling agent.
 
-**Current state: Phase 3 (speech-to-text).** The platform has a FastAPI
-backend, PostgreSQL with migrations, a Next.js dashboard, a local LLM
-"brain" served by Ollama, and a local speech-to-text engine
-(faster-whisper). The brain keeps per-conversation memory, writes short
-replies suited to phone calls, and refuses to invent prices or product
-details. Audio files can be transcribed and, optionally, answered by the
-brain. Try them in the **AI Playground** and **Speech to Text** pages.
-Voice output (TTS), telephony, real-time calls, product knowledge (RAG) and
-sales flows come in later phases. See [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
+**Current state: Phase 6 (product intelligence and RAG).** The platform has a
+FastAPI backend, PostgreSQL with migrations, a Next.js dashboard, a local LLM
+"brain" served by Ollama, local speech-to-text (faster-whisper), local
+text-to-speech (Qwen3-TTS) and a real-time conversation engine. You can talk
+to the agent with a microphone. It waits until you finish, answers by voice,
+remembers the conversation, and stops talking when you interrupt.
+
+The agent answers product questions from your own catalogue: price, offers,
+stock, features, FAQs and imported documents. It refuses to state a price,
+discount or stock level that is not in the catalogue.
+
+- **Products:** manage the catalogue.
+- **Live Conversation:** talk to the agent.
+- **AI Playground:** type to the agent.
+
+On a CPU the spoken answer takes about 9-17 s to start (measured below).
+Telephony (SIP), CRM and sales flows come in later phases. See [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
 
 ## Contents
 
 - [Architecture](#architecture)
 - [AI brain (Ollama)](#ai-brain-ollama)
 - [Speech-to-text (faster-whisper)](#speech-to-text-faster-whisper)
+- [Text-to-speech (Qwen3-TTS)](#text-to-speech-qwen3-tts)
+- [Real-time voice conversation](#real-time-voice-conversation)
+- [Product knowledge (RAG)](#product-knowledge-rag)
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Environment configuration](#environment-configuration)
@@ -284,11 +295,404 @@ Without speech, the AI is not called (`ai_skipped_reason: "no_speech"`).
 - One model is loaded per backend process. Concurrent requests queue behind
   `STT_MAX_CONCURRENCY`.
 
+## Text-to-speech (Qwen3-TTS)
+
+Speech is generated locally with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS)
+through the official `qwen-tts` package. Nothing is sent to a cloud service.
+
+```
+text ─► cleanup (markdown/URLs removed) ─► sentence chunks ─► Qwen3-TTS ─► trim + fades
+     ─► join with short pauses ─► optional tempo change / resample ─► WAV | MP3 | PCM
+```
+
+Code: `backend/app/tts/`. Routes call `TTSService`, which talks to a
+`TTSProvider`. `qwen3` is implemented. `cosyvoice3` is prepared as an
+alternative: it reports "not installed" until its official package and
+model are set up (see `app/tts/providers/cosyvoice_provider.py`).
+
+### Voices: what the model really offers
+
+The `Qwen3-TTS-12Hz-*-CustomVoice` models have 9 preset speakers. Only two
+are native English speakers, and **both are male**:
+
+| Voice id | Accent | Gender | Source |
+| -------- | ------ | ------ | ------ |
+| `aiden` | American | male | Qwen3-TTS model card ("Sunny American male voice") |
+| `ryan` | not stated (listed as `unspecified`) | male | model card gives no accent |
+
+**There is no English female voice and no British voice** in these models,
+so none is offered. `GET /api/v1/tts/voices` lists
+`unavailable_profiles: ["american female", "british male", "british female"]`.
+The other speakers (Chinese, Japanese and Korean natives) are not offered as
+English voices. The accent labels come from the publisher. They have not
+been rated by listeners in this project.
+
+Controls:
+- **Speed:** 0.8–1.25×. It is applied after generation with FFmpeg `atempo`,
+  which keeps the pitch. At 1.0 the audio is untouched; other values add
+  slight processing artefacts.
+- **Pitch:** not supported.
+- **Style/expressiveness:** not supported. The 0.6B model ignores
+  instructions; the 1.7B CustomVoice model accepts them, but they are not
+  wired in yet.
+- **Rhythm and question intonation:** come from the model itself, which
+  follows punctuation. The service only adds a configurable pause between
+  sentence chunks (`TTS_SENTENCE_PAUSE_MS`).
+- **No breathing sounds** are added.
+
+### Install (local backend only)
+
+TTS runs in the local backend (virtualenv). It is **not** included in the
+Docker image. There, `GET /api/v1/tts/health` reports that the package is
+not installed.
+
+```bash
+cd backend
+# 1. PyTorch: CPU build (~1 GB)…
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+#    …or, for an NVIDIA GPU, a CUDA build (~4 GB more on disk):
+# pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+# 2. qwen-tts and the libraries it imports
+pip install -r requirements-tts.txt
+pip install qwen-tts==0.1.1 --no-deps
+# 3. the model (never downloaded automatically)
+python -m app.tts.download            # TTS_MODEL, default Qwen3-TTS-12Hz-0.6B-CustomVoice (~2.5 GB)
+```
+
+`qwen-tts` is installed with `--no-deps` because its package metadata also
+requires `gradio`, which only its demo UI uses and which would pull in other
+web-framework versions. Installing `transformers==4.57.3` downgrades
+`huggingface_hub` to 0.36. faster-whisper works with that version, and all
+STT tests pass with it.
+
+Run the backend locally to use it:
+
+```bash
+cd backend && uvicorn app.main:app --port 8000      # or any free port
+cd frontend && BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm run dev
+```
+
+### Configure
+
+| Variable | Default | Meaning |
+| -------- | ------- | ------- |
+| `TTS_PROVIDER` | `qwen3` | `qwen3` or `cosyvoice3` (prepared, not installed) |
+| `TTS_MODEL` | `Qwen3-TTS-12Hz-0.6B-CustomVoice` | Folder under `TTS_MODEL_DIR`, or an absolute path. `…-1.7B-CustomVoice` is also supported |
+| `TTS_MODEL_DIR` | `models/tts` | Relative to the repo root (git-ignored) |
+| `TTS_DEVICE` | `auto` | GPU if PyTorch has CUDA, else CPU; or `cpu` / `cuda` |
+| `TTS_DTYPE` | `auto` | bfloat16 on GPU and on CPUs with native BF16 (AVX512-BF16/AMX), else float32 |
+| `TTS_DEFAULT_VOICE` | `aiden` | A voice id from `/voices` |
+| `TTS_DEFAULT_SPEED` | `1.0` | 0.8–1.25 |
+| `TTS_DEFAULT_FORMAT` | `wav` | `wav`, `mp3`, `pcm` (raw 16-bit mono) |
+| `TTS_SAMPLE_RATE` | `0` | 0 = model rate (24 kHz); 8000/16000 for telephony |
+| `TTS_MAX_TEXT_CHARS` | `1000` | Request limit |
+| `TTS_CHUNK_MAX_CHARS` | `300` | Long text is generated in whole-sentence chunks of this size |
+| `TTS_SENTENCE_PAUSE_MS` | `180` | Silence between chunks |
+| `TTS_TIMEOUT_SECONDS` | `180` | Per request |
+| `TTS_MAX_CONCURRENCY` | `1` | Generations at once (others wait) |
+| `TTS_PRELOAD_MODEL` | `false` | Load at startup if downloaded (~3.5 GB RAM on CPU) |
+
+### Use it
+
+```bash
+# JSON with base64 audio + metadata
+curl -X POST localhost:8000/api/v1/tts/synthesize -H "content-type: application/json" \
+     -d '{"text":"Hi, do you have a minute?","voice":"aiden","speed":1.0,"format":"wav"}'
+
+# raw audio file
+curl -X POST localhost:8000/api/v1/tts/synthesize -H "content-type: application/json" \
+     -d '{"text":"Hi!","format":"mp3","response":"audio"}' -o hi.mp3
+
+# customer text -> AI brain (same memory) -> spoken reply
+curl -X POST localhost:8000/api/v1/tts/chat -H "content-type: application/json" \
+     -d '{"message":"Do you sell wireless headphones?","voice":"aiden"}'
+```
+
+`/synthesize` returns `audio` (format, mime type, sample rate, duration, size,
+base64), `text` (what was spoken), `voice`, `speed`, `chunks`, `timing`
+(`processing_ms`, `model_ms`, `first_chunk_ms`, `real_time_factor`),
+`provider`, `model` and `device`. `/chat` returns the normal Phase 2 chat
+result in `chat` and the audio in `speech`. If speech fails, the text reply
+is still returned with `tts_error`.
+
+`POST /api/v1/tts/stream` answers **501**. The qwen-tts package produces
+complete audio only: its `non_streaming_mode=False` flag just simulates
+streaming text input. So streaming is not offered rather than faked.
+
+### Measured performance (this project's dev machine)
+
+Ryzen 5 7500F (6 cores), 32 GB RAM, CPU-only PyTorch 2.15, 0.6B model:
+
+| Setting | Real-time factor (generation time ÷ audio length) | RAM |
+| ------- | -------------------------------------------------- | --- |
+| bfloat16 (auto on this CPU) | **2.7–3.0** (5 s of speech ≈ 14 s) | ~3.4 GB |
+| float32 | ~5.2 | ~5.3 GB |
+
+The model loads in about 11 s. **CPU generation is not fast enough for live
+calls.** The audience waits several times the length of each reply. A GPU
+was not tested: the 8 GB card was already in use by Ollama and another LLM
+server, and only CPU PyTorch was installed to save disk space.
+
+Intelligibility was checked by transcribing generated speech with the Phase 3
+Whisper model. Every test sentence, including numbers and dates, came back
+word for word. This shows the speech is clear. It does **not** measure how
+natural or human-like it sounds; that needs human listening tests.
+
+**Try it:** run the local backend + frontend, then dashboard → **Text to Speech**.
+
+## Real-time voice conversation
+
+The browser streams microphone audio over a WebSocket. The backend decides
+when the customer has finished, then reuses the Phase 2-4 parts: Whisper
+turns the words into text, Ollama answers using the conversation's memory,
+and Qwen3-TTS speaks the answer, one sentence at a time.
+
+```
+mic ─► AudioWorklet (16 kHz PCM, 64 ms) ─► WebSocket ─► Silero VAD (32 ms frames) ─► endpointer
+                                                                                       │ end of turn
+browser plays WAV sentences ◄── WebSocket ◄── Qwen3-TTS ◄── Ollama + memory ◄── Whisper ◄┘
+```
+
+Code: `backend/app/realtime/`, `api/v1/endpoints/realtime.py`, and the
+frontend's `src/lib/voiceClient.ts`, `public/worklets/pcm-capture.js` and
+`src/components/conversation/`.
+
+### How it decides you have finished
+
+- **Speech detection:** Silero VAD v6 (the ONNX model that ships inside
+  faster-whisper, so nothing extra is downloaded), ~0.1 ms per 32 ms frame.
+- **Start:** at least `CONV_MIN_SPEECH_MS` (250) of speech, so clicks and
+  coughs are ignored. The 300 ms before that are kept, so the first syllable
+  is not lost.
+- **End:** `CONV_END_SILENCE_MS` (800) of continuous silence. Shorter pauses
+  (breathing, thinking) stay inside the same sentence.
+- **Unfinished sentences:** if the words so far end like "...with the" or
+  "because", the agent waits `CONV_INCOMPLETE_WAIT_MS` (1200) longer.
+- **The customer goes on talking** after the agent started preparing an
+  answer, but before any of it was played: that answer is withdrawn (removed
+  from memory) and both parts are answered as one message. The agent never
+  speaks over the customer.
+
+### Turn-taking and interruption
+
+States:
+
+| State | Meaning |
+| --- | --- |
+| `idle` | Not connected |
+| `listening` | Waiting for the customer to speak |
+| `customer_speaking` | Hearing the customer |
+| `processing` | Speech to text, AI, first sentence of speech |
+| `ai_speaking` | Playing the answer |
+| `interrupted` | The customer cut in |
+
+Every state change is sent to the browser.
+
+**Barge-in:** while the agent talks, `CONV_BARGE_IN_MIN_MS` (300) of clear
+speech stops it. Then:
+
+- the browser stops playback at once and drops queued sentences;
+- the backend cancels speech generation inside the model (measured: stopped
+  97 ms after the cancel);
+- memory keeps only the sentences the customer actually heard;
+- the customer's new words become the next turn.
+
+Use headphones: with speakers, the microphone may hear the agent.
+
+**Silence:** after `CONV_SILENCE_TIMEOUT_S` (10) the agent asks "Sorry, are you
+still there?". After `CONV_MAX_REPROMPTS` (1) such check-ins it ends the session.
+
+**Errors never end the session:**
+
+| Failure | What happens |
+| --- | --- |
+| STT fails | The agent says "Sorry, I didn't catch that…" |
+| Ollama fails or exceeds `CONV_RESPONSE_TIMEOUT_S` | The agent apologises. A late reply is not saved. |
+| TTS fails or is missing | The reply is shown as text |
+| No words in the audio | Ignored |
+| Bad client message | The client gets an `error` event |
+| Network drop | The session closes cleanly. Reconnect with the same `conversation_id` to keep the memory. |
+
+### Use it
+
+Run the **local** backend (it has TTS) and the frontend:
+
+```bash
+cd backend && uvicorn app.main:app --port 8000
+cd frontend && BACKEND_INTERNAL_URL=http://127.0.0.1:8000 BACKEND_PUBLIC_URL=http://localhost:8000 npm run dev
+```
+
+Open **Live Conversation**, allow the microphone, put on headphones and talk.
+
+- The page shows the engine state, a live transcript, response times per
+  turn and an event log.
+- `CORS_ORIGINS` must include the page's address, because the WebSocket
+  only accepts those origins.
+- In Docker the engine works, but answers as **text only**: TTS is local only
+  (see Phase 4).
+
+WebSocket `ws://<backend>/api/v1/realtime/ws`, from the client:
+
+- first message: `{"type":"start","conversation_id"?,"voice"?,"speed"?}`;
+- then binary 16-bit little-endian mono PCM at 16 kHz;
+- JSON `{"type":"playback","event":"started"|"ended"|"error","seq":n}` and `{"type":"stop"}`.
+
+The server sends JSON events, listed in `app/api/v1/endpoints/realtime.py`.
+
+Events of each session (timings, states, error codes, never the spoken
+words) are stored in the `conversation_events` table:
+`GET /api/v1/realtime/events?session_id=…` or `?conversation_id=…`.
+
+### Measured response time (this machine: CPU TTS, GPU Whisper and Ollama)
+
+| | Measured |
+| --- | --- |
+| Speech to text (one turn) | 0.26-0.75 s |
+| AI reply (Ollama, qwen3.5 4B) | 0.4-4.2 s |
+| First spoken sentence (Qwen3-TTS 0.6B, CPU) | 7.8-16 s |
+| End of turn detected → first audio | 8.7-17.3 s (5 turns) |
+| From the customer's last word | the above + 0.8 s (end-of-speech silence) |
+| Customer starts talking → agent stops (barge-in) | 0.58 s (engine test with real models) |
+
+**This is not natural conversational speed.** Speech generation on the CPU
+is the bottleneck. A GPU with free memory for TTS (or a faster TTS engine) is
+needed before telephone use.
+
+## Product knowledge (RAG)
+
+The agent answers product questions from the catalogue in PostgreSQL. Code is in:
+
+- `backend/app/knowledge/`;
+- `api/v1/endpoints/products.py` and `knowledge.py`;
+- the frontend's `src/components/products/`.
+
+### Product data
+
+Each product has these fields:
+
+| Field | Notes |
+| --- | --- |
+| `name` * | Unique, case-insensitive. |
+| `sku` | Unique. |
+| `category`, `description` | |
+| `features` | A list. |
+| `specifications` | `[{name, value}]`, or `{"Battery": "8 hours"}` in JSON. |
+| `price`, `currency` | `currency` defaults to `KNOWLEDGE_DEFAULT_CURRENCY`. |
+| `price_updated_at` | When the price was confirmed. Set to now whenever the price changes, unless you give it. |
+| `offers` | `[{title, description, discount_percent \| discount_amount, valid_from, valid_until}]` |
+| `stock_status` | `in_stock`, `low_stock`, `out_of_stock`, `preorder`, `discontinued` or `not_tracked` (the default). |
+| `stock_quantity`, `stock_updated_at` | `stock_updated_at` is set to now whenever stock changes. |
+| `faqs` | `[{question, answer}]` |
+| `limitations` | A list. |
+| `related` | Names or SKUs of other products. |
+| `is_active` | Inactive products are never used in answers. |
+
+### Import formats
+
+Import with `POST /api/v1/products/import` or on the **Products** page. Every
+file is validated first. If any row is invalid, nothing is saved, and the
+error lists every problem with its row and field. `dry_run=true` checks a
+file without saving it.
+
+| File | Becomes | Format |
+| --- | --- | --- |
+| `.json` | products | A product object, a list of them, or `{"products": [...]}`, with the fields above. |
+| `.csv` | products | One product per row, with a `name` column; see the format below. |
+| `.pdf`, `.docx`, `.txt`, `.md` | a document | Text is extracted, cleaned and split into chunks. It can be attached to a product (`product_id`). |
+
+The CSV format:
+
+- comma, semicolon and tab separators all work;
+- list fields use `|` between items, for example `features`: `IPX5 | 8 hours battery`;
+- `specifications`: `Weight: 6 g | Charging: USB-C`;
+- `faqs`: `Can I swim? => No | Is there a case? => Yes`;
+- one offer per row, in the `offer_title`, `offer_discount_percent` or
+  `offer_discount_amount`, `offer_valid_from` and `offer_valid_until` columns.
+
+Existing products are matched by SKU, then by name, and updated. Unknown
+columns are ignored with a warning. A scanned PDF with no text layer is
+rejected, because OCR is not included.
+
+### How an answer is built
+
+1. **Indexing.** Description, features, specifications, each FAQ, limitations
+   and document paragraphs are split into chunks of about 700 characters,
+   prefixed with the product name. Each chunk is embedded with **`bge-m3`**
+   (1024 dimensions, multilingual) through the Ollama server that already runs
+   the chat model. Embeddings are stored in PostgreSQL
+   (`knowledge_chunks.embedding real[]`); no separate vector database is added.
+   **Price, stock and offers are never put in chunks.** Chunks are rebuilt only
+   when the descriptive text changes.
+2. **Search.**
+   - The customer's message is embedded (~35 ms).
+   - It is compared by cosine similarity with every chunk in an in-memory
+     index (<1 ms for thousands of chunks), plus a small keyword bonus.
+   - The index reloads itself when the tables change.
+   - If embeddings are unavailable, keyword search is used instead.
+3. **Which product.**
+   - Products named in the message (name, SKU, or a distinctive model word).
+   - Otherwise the product the previous answer was about, so "How much is
+     it?" works.
+   - Otherwise the products of the best matching chunks.
+   - If two products match equally and the question needs one ("how much"),
+     the agent is told to ask which one.
+4. **Facts.** For up to 3 products, the **current row** is read and turned
+   into a fact sheet:
+   - The price appears only if it was confirmed within
+     `KNOWLEDGE_PRICE_MAX_AGE_DAYS` (90). An older price is described as
+     out of date, without the amount.
+   - Only offers valid today are listed.
+   - Stock appears only if updated within `KNOWLEDGE_STOCK_MAX_AGE_DAYS` (7).
+   - A missing detail is written as "not in the catalogue, needs to be
+     confirmed".
+
+   Matching FAQ and document excerpts are added, with any amounts in them
+   replaced by "[price: see catalogue]".
+5. **Answer.** Ollama gets the fact sheets, excerpts and notes in the system
+   prompt. The guardrails then check every sentence:
+   - a price, in digits or in words, must equal a catalogue price or an offer
+     price;
+   - a percent-off must equal a current offer;
+   - "in stock" needs current in-stock data;
+   - a warranty claim must appear in the facts.
+
+   A sentence that fails is replaced by "I'd need to verify that". Each
+   reply stores its sources in the message meta (`knowledge_sources`), and
+   `/ai/chat` returns them in `knowledge`.
+
+This path is used by everything that talks to the agent: the AI Playground,
+Speech to Text with an AI reply, and Live Conversation (voice).
+
+### Use it
+
+```bash
+ollama pull bge-m3                # once; ~1.2 GB, runs on the CPU
+```
+
+Then use the **Products** page to add or import products, and the "Test a
+customer question" box there to see what the agent is given. To change
+knowledge:
+
+- edit a product (prices and stock take effect on the next question);
+- re-import the file;
+- delete a document.
+
+If the embedding model was down, run **Reindex** or `POST /api/v1/knowledge/reindex`.
+
+### Measured (this machine; bge-m3 on CPU, qwen3.5 4B on GPU)
+
+| | Measured |
+| --- | --- |
+| Embedding a product (5 chunks) | 120-390 ms |
+| Retrieval per question (embed + search + read facts) | 41-63 ms |
+| Whole text turn with knowledge (retrieval + Ollama) | 0.6-1.5 s |
+
 ## Prerequisites
 
 - **Docker** with Docker Compose v2 (`docker compose version`)
 - **Ollama** with at least one chat model installed (for the AI features)
 - A downloaded speech model for speech-to-text (`python -m app.stt.download`, see above)
+- Optional, for text-to-speech: PyTorch, qwen-tts and a Qwen3-TTS model (~4 GB disk, ~3.5 GB RAM, see above)
 - For local development without Docker:
   - **Python 3.12+**
   - **Node.js 20.9+** and npm
@@ -448,9 +852,53 @@ STT tests likewise use a fake speech model (`tests/stt_fakes.py`). They test
 validation and wiring, not accuracy. `tests/test_stt_integration.py` (marker
 `stt`) runs the real Whisper model and is skipped if it is not downloaded:
 
+TTS tests use a fake voice model (`tests/tts_fakes.py`). `tests/test_tts_integration.py`
+(marker `tts`) runs the real Qwen3-TTS model (~30 s on CPU) and is skipped
+without qwen-tts or the model.
+
 ```bash
 pytest -m stt                   # real speech model only
-pytest -m "not db and not ollama and not stt"  # pure unit tests only
+pytest -m tts                   # real voice model only
+pytest -m "not db and not ollama and not stt and not tts"  # pure unit tests only
+```
+
+The voice engine tests (`tests/test_realtime_engine.py`, `test_realtime_api.py`)
+use synthetic audio, an energy-based stand-in for VAD and scripted STT/AI/TTS.
+They cover these cases:
+
+- a complete sentence;
+- a pause in the middle of a sentence;
+- a question;
+- a slow speaker;
+- an unfinished sentence;
+- an interruption, and the agent stopping;
+- memory across turns;
+- an STT error;
+- a slow AI;
+- silence.
+
+Product knowledge tests:
+
+- `test_knowledge_units.py`: parsing, chunking, fact sheets, guardrails and the index;
+- `test_knowledge_api.py`: CRUD, imports, embeddings, search and reindex;
+- `test_knowledge_rag.py`: answers, follow-ups, invented and outdated prices,
+  unknown questions;
+- a voice test in `test_realtime_api.py`.
+
+They use a deterministic fake embedder and a scripted chat model.
+`tests/test_knowledge_integration.py` asks the real models a scripted
+customer conversation and prints the answers:
+
+```bash
+pytest -m "ollama and db" tests/test_knowledge_integration.py -s
+```
+
+`tests/test_realtime_integration.py` runs the whole chain with real models
+(Silero, Whisper, Ollama, Qwen3-TTS, PostgreSQL) and a synthesized customer
+voice (~90 s on CPU):
+
+```bash
+pytest -m "stt and tts and ollama" tests/test_realtime_integration.py -s   # prints the timings
 ```
 
 Frontend (type check + production build, then browser tests):
@@ -539,6 +987,37 @@ Speech-to-text:
 | GET | `/api/v1/stt/health` | Provider, model, whether it is downloaded and loaded, device, limits. `503` when not ready. |
 | GET | `/api/v1/stt/models` | Model names, the configured model and whether it is downloaded, supported formats, download command. |
 
+Text-to-speech:
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| POST | `/api/v1/tts/synthesize` | Text → speech (`wav`/`mp3`/`pcm`, JSON or raw audio). `422` empty/too long text, unknown voice, bad settings; `503` model missing; `504` timeout. |
+| POST | `/api/v1/tts/chat` | Customer text → Phase 2 AI reply → speech of the reply. |
+| POST | `/api/v1/tts/stream` | `501`: the current provider cannot stream. |
+| GET | `/api/v1/tts/health` | Provider, model, downloaded/loaded, device, dtype. `503` when not ready. |
+| GET | `/api/v1/tts/voices` | Voices the model really has, supported controls, formats, unavailable profiles. |
+
+Products and knowledge:
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| POST | `/api/v1/products` | Add a product. `409` name/SKU taken, `422` invalid. |
+| GET | `/api/v1/products` | List (`q`, `category`, `active`, `limit`, `offset`). |
+| GET / PUT / DELETE | `/api/v1/products/{id}` | Read, update (fields left out are kept) or delete. |
+| POST | `/api/v1/products/import` | Multipart `file` (+ `product_id`, `title`, `dry_run`). `413`, `415`, `422` with row errors. |
+| POST | `/api/v1/knowledge/search` | `{query, limit, product_id?}` → matching chunks and current catalogue facts. |
+| POST | `/api/v1/knowledge/reindex` | `{product_id?, force?}`: rebuild changed chunks, embed pending ones. |
+| GET | `/api/v1/knowledge/health` | Embedding model, counts, pending chunks. `503` when embeddings are unavailable. |
+| GET / DELETE | `/api/v1/knowledge/documents[/{id}]` | Imported documents. |
+
+Real-time conversation:
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| WS | `/api/v1/realtime/ws` | Voice conversation (see "Real-time voice conversation"). Only origins in `CORS_ORIGINS`. |
+| GET | `/api/v1/realtime/health` | VAD, STT, AI and TTS readiness, open sessions, timing settings. `degraded` without TTS, `503` when unusable. |
+| GET | `/api/v1/realtime/events` | Logged session events, by `session_id` or `conversation_id`. |
+
 ## Troubleshooting
 
 **`Bind for 0.0.0.0:3000 failed: port is already allocated`.** Another
@@ -600,6 +1079,32 @@ STT always uses the CPU.
 
 **`CUDA out of memory` during transcription.** Ollama and Whisper share the
 GPU. Use `STT_DEVICE=cpu`, a smaller `STT_MODEL`, or a smaller Ollama model.
+
+**Text to Speech says "The qwen-tts package is not installed in this backend".**
+You are using the Docker backend; TTS runs only in the local backend (see
+"Text-to-speech").
+
+**Speech generation is very slow.** On CPU it takes about 3× the length of
+the audio (bfloat16) or 5× (float32). Keep text short, or use a CUDA build of
+PyTorch with a GPU that has free memory.
+
+**Products page: "embeddings unavailable" / chunks pending.** Run `ollama pull bge-m3`
+(or set `KNOWLEDGE_EMBEDDING_MODEL` to an installed embedding model), then
+**Reindex**. Search still works by keyword meanwhile.
+
+**The agent says it needs to confirm a price that is in the catalogue.** The
+price is older than `KNOWLEDGE_PRICE_MAX_AGE_DAYS`. Save the product again (or set
+`price_updated_at`) to confirm it.
+
+**Live Conversation: "The connection to the voice engine failed".** The browser
+connects to `BACKEND_PUBLIC_URL` directly. Check that this address is right
+for the browser, and that the page's address is in `CORS_ORIGINS`.
+
+**The agent interrupts itself or stops for no reason.** The microphone hears
+the speakers. Use headphones, or raise `CONV_BARGE_IN_MIN_MS` /
+`CONV_BARGE_IN_THRESHOLD`.
+
+**The agent cuts me off while I think.** Raise `CONV_END_SILENCE_MS` (e.g. 1200).
 
 **Scripts fail in the container with `/bin/sh^M`.** A shell script was
 checked out with Windows line endings. `.gitattributes` forces LF; run

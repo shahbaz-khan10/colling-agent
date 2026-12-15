@@ -114,6 +114,23 @@ class GuardrailRead(BaseModel):
     truncated: bool
 
 
+class KnowledgeSourceRead(BaseModel):
+    source: str = Field(description='"product:<id>", "document:<id>#p<page>", "product:<id>#faq" or "retrieval:<note>"')
+    kind: str = Field(description="fact (catalogue data), excerpt (searched text) or note")
+    product_id: str | None
+    name: str | None = None
+    primary: bool = Field(default=False, description="The product this answer is mainly about")
+
+
+class KnowledgeUsedRead(BaseModel):
+    """What the reply was based on; the reply text itself is AI wording."""
+
+    snippets: int
+    retrieval_ms: float | None
+    products: list[str]
+    sources: list[KnowledgeSourceRead]
+
+
 class ChatResponse(BaseModel):
     conversation_id: uuid.UUID
     user_message: MessageRead
@@ -122,6 +139,7 @@ class ChatResponse(BaseModel):
     usage: TokenUsageRead | None = Field(description="null when the provider reported no token counts")
     latency: LatencyRead
     guardrails: GuardrailRead
+    knowledge: KnowledgeUsedRead
 
 
 class ModelRead(BaseModel):

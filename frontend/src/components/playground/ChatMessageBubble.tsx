@@ -10,6 +10,8 @@ export interface ChatItem {
   completionTokens?: number | null;
   guardrailRules?: string[];
   truncated?: boolean;
+  /** Catalogue products the reply was based on. */
+  basedOn?: string[];
 }
 
 function formatSeconds(ms: number): string {
@@ -47,7 +49,7 @@ export function ChatMessageBubble({ item }: { item: ChatItem }) {
             </span>
           )}
         </div>
-        {(meta.length > 0 || item.guardrailRules?.length || item.truncated) && (
+        {(meta.length > 0 || item.guardrailRules?.length || item.truncated || item.basedOn?.length) && (
           <div className="flex flex-wrap items-center gap-2 px-1 text-[11px] text-slate-500">
             {meta.length > 0 && <span className="tabular-nums">{meta.join(" · ")}</span>}
             {item.guardrailRules && item.guardrailRules.length > 0 && (
@@ -57,6 +59,16 @@ export function ChatMessageBubble({ item }: { item: ChatItem }) {
               >
                 <Icon name="shield" className="h-3 w-3" />
                 Safety check: {item.guardrailRules.join(", ")}
+              </span>
+            )}
+            {item.basedOn && item.basedOn.length > 0 && (
+              <span
+                className="inline-flex items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200"
+                data-testid="based-on"
+                title="Product facts given to the AI for this reply"
+              >
+                <Icon name="box" className="h-3 w-3" />
+                From catalogue: {item.basedOn.join(", ")}
               </span>
             )}
             {item.truncated && (

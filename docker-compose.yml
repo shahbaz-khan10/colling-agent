@@ -103,9 +103,12 @@ services:
       backend:
         condition: service_healthy
     environment:
-      # Server-side only: the Next.js status route calls the backend over the
-      # internal Docker network, so the browser never needs the backend URL.
+      # Server-side only: the Next.js API routes call the backend over the
+      # internal Docker network.
       BACKEND_INTERNAL_URL: http://backend:8000
+      # The backend as the browser sees it: only the voice WebSocket (Live
+      # Conversation) connects to it directly; Next.js cannot proxy WebSockets.
+      BACKEND_PUBLIC_URL: ${BACKEND_URL:-http://localhost:8000}
       NEXT_PUBLIC_APP_NAME: ${APP_NAME:-AI Sales Calling Agent}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
