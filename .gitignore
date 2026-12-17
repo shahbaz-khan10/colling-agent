@@ -28,7 +28,7 @@ Thumbs.db
 .idea/
 
 # Downloaded speech models (python -m app.stt.download)
-models/
+/models/
 
 # Playwright output
 test-results/

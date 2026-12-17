@@ -15,3 +15,9 @@ faster-whisper==1.2.1
 # Product knowledge imports (Phase 6)
 pypdf==7.4.0
 python-docx==1.2.0
+# Excel reports (Phase 10)
+openpyxl==3.1.5
+# Telephony (Phase 8): number validation, time zones on Windows, Asterisk WebSockets
+phonenumbers==9.0.45
+tzdata==2026.6
+websockets==17.4

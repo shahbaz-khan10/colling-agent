@@ -9,9 +9,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.runtime import register_ai_exception_handlers, start_runtime
+from app.crm.runtime import start_crm_runtime
 from app.knowledge.runtime import start_knowledge_runtime
 from app.stt.runtime import add_upload_limit, register_stt_exception_handlers, start_stt_runtime
 from app.realtime.runtime import start_realtime_runtime
+from app.telephony.runtime import start_telephony_runtime
 from app.tts.runtime import register_tts_exception_handlers, start_tts_runtime
 from app.api.v1.endpoints.health import health as health_endpoint
 from app.api.v1.router import api_router
@@ -45,9 +47,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         stt_runtime = await start_stt_runtime(app, settings)
         tts_runtime = await start_tts_runtime(app, settings)
         realtime_runtime = await start_realtime_runtime(app, settings)
+        telephony_runtime = await start_telephony_runtime(app, settings)
+        crm_runtime = await start_crm_runtime(app, settings)
         try:
             yield
         finally:
+            await telephony_runtime.aclose()
+            await crm_runtime.aclose()
             await realtime_runtime.aclose()
             await tts_runtime.aclose()
             await stt_runtime.aclose()

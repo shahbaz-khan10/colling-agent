@@ -17,11 +17,15 @@ log every trigger so prompts can be improved.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.ai.knowledge import KnowledgeSnippet
 from app.ai.prompts import VERIFICATION_RESPONSE
+
+# Said when nothing else of a reply could be used (it only put pressure on the customer).
+LEFT_OUT_RESPONSE = "I understand, that's completely fine."
 
 # --- text cleanup -------------------------------------------------------------
 
@@ -100,7 +104,10 @@ _ALWAYS = {
         r"|\b(?:your|the)\s+(?:order|purchase|booking|appointment)\s+(?:has been|is|was)\s+"
         r"(?:confirmed|placed|processed|booked|scheduled|complete|completed)\b"
         r"|\bi(?:'ll| will)\s+(?:go ahead and\s+)?(?:send|email|text|call|book|schedule|place|"
-        r"process|confirm|reserve|charge|refund)\b",
+        r"process|confirm|reserve|charge|refund)\b"
+        r"|\b(?:we|our team|they)(?:'ve| have)\s+(?:just\s+)?(?:placed|processed|received|confirmed|shipped|booked)\s+your\b"
+        r"|\byour\s+(?:order|purchase|payment)\s+(?:is|will be)\s+(?:now\s+)?(?:on its way|on the way|being processed|shipped|in)\b"
+        r"|\byour\s+order\s+(?:number|id)\s+is\b|\bthank you for your (?:order|purchase)\b",
         re.I,
     ),
 }
@@ -164,6 +171,21 @@ def _to_decimal(raw: str) -> Decimal | None:
         return None
 
 
+_SHORT_SCALES = {"k": 1000, "thousand": 1000, "hundred": 100, "lakh": 100_000}
+
+
+def number_from_text(text: str) -> Decimal | None:
+    """One number in digits or words: "5,000", "5k", "two hundred fifty", "a hundred"."""
+    text = text.strip().lower().rstrip("-")
+    if m := re.fullmatch(rf"({_NUMBER})\s?(k|thousand|hundred|lakh)?", text):
+        value = _to_decimal(m.group(1))
+        return value * _SHORT_SCALES[m.group(2)] if value is not None and m.group(2) else value
+    if m := re.fullmatch(r"(.*?)[\s-]*lakh", text):
+        value = number_from_text(m.group(1) or "one")
+        return value * 100_000 if value is not None else None
+    return _words_to_number(re.sub(r"\b(?:a|and)\b", " ", text))
+
+
 def money_amounts(sentence: str) -> list[Decimal]:
     """Every money amount stated in a sentence, in digits or in words."""
     found: list[Decimal] = []
@@ -206,6 +228,8 @@ class VerifiedFacts:
     discounts: frozenset[Decimal] = frozenset()
     in_stock: bool = False
     text: str = ""
+    # What the customer said they can spend. It may be repeated as their budget, never as a price.
+    budget: Decimal | None = None
 
     @classmethod
     def from_snippets(cls, snippets: list[KnowledgeSnippet]) -> VerifiedFacts:
@@ -221,16 +245,22 @@ class VerifiedFacts:
             text=" ".join(s.text for s in snippets if s.kind == "fact").lower(),
         )
 
-    def price_allowed(self, amount: Decimal) -> bool:
-        return any(abs(amount - p) < Decimal("0.005") for p in self.prices)
+    def price_allowed(self, amount: Decimal, *, about_budget: bool = False) -> bool:
+        return amount in self.prices or any(abs(amount - p) < Decimal("0.005") for p in self.prices) or (
+            about_budget and amount == self.budget
+        )
 
     def discount_allowed(self, percent: Decimal) -> bool:
         return any(abs(percent - d) < Decimal("0.005") for d in self.discounts)
 
 
+_BUDGET_WORDS = re.compile(r"\b(?:budget|spend|afford|price range)\b", re.I)
+
+
 def _check_against_facts(sentence: str, negated: bool, facts: VerifiedFacts) -> list[str]:
     violations: list[str] = []
-    if any(not facts.price_allowed(a) for a in money_amounts(sentence)):
+    about_budget = bool(_BUDGET_WORDS.search(sentence))
+    if any(not facts.price_allowed(a, about_budget=about_budget) for a in money_amounts(sentence)):
         violations.append("price")
     if _DISCOUNT_WORDS.search(sentence):
         if any(not facts.discount_allowed(p) for p in _percents(sentence)):
@@ -283,6 +313,9 @@ class PolicyOutcome:
     triggered_rules: list[str] = field(default_factory=list)
     truncated: bool = False
 
+    # Why sentences were left out (repeated question, pressure).
+    left_out: list[str] = field(default_factory=list)
+
     @property
     def guardrail_triggered(self) -> bool:
         return bool(self.triggered_rules)
@@ -304,7 +337,16 @@ class ResponseShaper:
         max_chars: int,
         has_verified_knowledge: bool,
         facts: VerifiedFacts | None = None,
+        unwanted: Callable[[str], str | None] | None = None,
+        instead: Callable[[str, str], str | None] | None = None,
     ) -> None:
+        """`unwanted` names the reason to leave a sentence out (e.g. a question that was
+        already answered). A reply never becomes empty because of it. `instead` may
+        give a true sentence to say in its place."""
+        self.instead = instead
+        self.unwanted = unwanted
+        self.left_out: list[str] = []
+        self._spare: str | None = None
         self.max_sentences = max_sentences
         self.max_chars = max_chars
         self.has_verified_knowledge = has_verified_knowledge
@@ -329,6 +371,14 @@ class ResponseShaper:
             self.triggered_rules = rules
             self.stopped = True
             return [VERIFICATION_RESPONSE]
+        if self.unwanted is not None and (why := self.unwanted(sentence)):
+            self.left_out.append(why)
+            if why not in ("pressure", "unsupported_feature"):
+                self._spare = self._spare or sentence
+            replacement = self.instead(sentence, why) if self.instead else None
+            if replacement is None or replacement in self._emitted:
+                return []
+            sentence = replacement
         projected = self._chars + len(sentence) + (1 if self._emitted else 0)
         if len(self._emitted) >= self.max_sentences or (projected > self.max_chars and self._emitted):
             self.truncated = True
@@ -358,15 +408,23 @@ class ResponseShaper:
     def finish(self) -> tuple[list[str], PolicyOutcome]:
         tail = self._accept(self._buffer) if self._buffer.strip() else []
         self._buffer = ""
+        if not self._emitted and not self.triggered_rules and self._spare:
+            self._emitted.append(self._spare)
+            tail = [self._spare]
         text = " ".join(self._emitted)
         if self.triggered_rules:
             text = f"{text} {VERIFICATION_RESPONSE}".strip()
+        if not text and self.left_out and "unsupported_feature" not in self.left_out:
+            text = LEFT_OUT_RESPONSE
+            tail = [text]
         if not text:
             # The model produced nothing usable (e.g. only markdown or whitespace).
             text = VERIFICATION_RESPONSE
             tail = tail or [VERIFICATION_RESPONSE]
             self.triggered_rules = self.triggered_rules or ["empty_response"]
-        return tail, PolicyOutcome(text=text, triggered_rules=self.triggered_rules, truncated=self.truncated)
+        return tail, PolicyOutcome(
+            text=text, triggered_rules=self.triggered_rules, truncated=self.truncated, left_out=self.left_out
+        )
 
     def shape(self, text: str) -> PolicyOutcome:
         self.feed(text + "\n")

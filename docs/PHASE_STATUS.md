@@ -8,10 +8,112 @@
 | 4 | Human-like text-to-speech (TTS) engine | Complete (2026-12-15), with the voice and speed limits below |
 | 5 | Real-time human-like conversation engine | Complete (2026-12-15); response time on CPU is far from natural (below) |
 | 6 | Product intelligence & RAG | **Complete (2026-12-15); Docker image not rebuilt yet (below)** |
-| 7+ | Not started | — |
+| 7 | Sales intelligence | Complete (2026-12-17), API only, with the limits in [SALES.md](SALES.md) |
+| 8 | Telephony (SIP) | **Built; works between local SIP phones. Not complete: no call over the public phone network yet (below)** |
+| 9 | CRM and customer management | Complete (2026-12-17), with the limits in [CRM.md](CRM.md) |
+| 10 | Sales dashboard and analytics | Complete (2026-12-17), with the limits in [ANALYTICS.md](ANALYTICS.md) |
 
 Verified on Windows 10, Docker 29.9.3 / Compose v5.7.0, Python 3.12.10,
 Node 26.13.1, Ollama 0.40.22, NVIDIA RTX 3050 (8 GB). Branch `calling_agent`.
+
+---
+
+## Phase 10 — Sales dashboard and analytics
+
+Definitions, API, rights, speed and limits: [ANALYTICS.md](ANALYTICS.md). Migration
+`8d12806b8f0a` (indexes, `sales_outcomes.organization_id`); up, down, up and `alembic check` tested.
+New dependency: `openpyxl` (Excel files).
+
+| Kind | Result (2026-12-17) |
+| ---- | ------ |
+| Analytics tests (`test_analytics.py`, real PostgreSQL rows) | 29 passed |
+| Whole backend suite with the real models, empty temporary database | 574 passed, 1 failed (below) |
+| Playwright, desktop and mobile, mocked backend | 92 passed (24 analytics) |
+| Browser against the real backend with generated test records | passed; CSV and Excel downloaded |
+| Figures from real public phone calls | not tested |
+
+The failure is `test_sales_integration.py::test_low_budget_then_purchase` (Phase 7, real Ollama
+model): the answer sometimes says that details are not verified instead of naming the cheaper
+product. It failed in 2 of 4 runs.
+
+---
+
+## Phase 9 — CRM and customer management
+
+Design, API, rules, settings and limits: [CRM.md](CRM.md). Migration `ca067ee76eca` (tables
+`customers`, `follow_ups`, `crm_activities`, `user_sessions`; new columns on `leads`, `calls`,
+`users`); up, down, up and `alembic check` tested.
+
+| Kind | Result (2026-12-17) |
+| ---- | ------ |
+| CRM and login tests (`test_crm.py`, `test_crm_calls.py`, simulated phone, real PostgreSQL) | 47 passed |
+| Whole backend suite with the real models, empty temporary database | 546 passed |
+| Playwright, desktop and mobile, mocked backend | 68 passed (16 CRM) |
+| Real browser, backend and temporary database, desktop and mobile | sign-in, customer, lead, follow-up, status, erase passed |
+| CRM entry after a real SIP or public call | not tested; only with the simulated phone |
+
+---
+
+## Phase 7 — Sales intelligence
+
+Design, API, settings and limits: [SALES.md](SALES.md). Migration `86910114aa56`; up, down and up tested.
+
+| Kind | Result (2026-12-17) |
+| ---- | ------ |
+| Whole backend suite with the real models, empty temporary database | 499 passed |
+| Real model conversations (`test_sales_integration.py`), repeated | last 5 runs passed; earlier runs found the problems fixed below |
+| Real SIP calls, real Whisper, Ollama and Qwen3-TTS | `sales` (twice), `conversation`, `handoff`, `handoff_fails`, `inbound`, `inbound_hangup` passed |
+| Public telephone network | not tested (Phase 8) |
+
+Found with the real model and fixed: a feature of one product credited to another, a summary
+that reported a purchase, "yes" to an offered person not being understood as a request.
+
+---
+
+## Phase 8 — Telephony
+
+Design, setup, API, rules and limits: [TELEPHONY.md](TELEPHONY.md).
+Migration: `c17dde7e1637` (tables `calls`, `do_not_call`); up, down and up tested.
+
+### Tests
+
+| Kind | Result (2026-12-17) |
+| ---- | ------ |
+| **Simulated provider** (`test_telephony_*.py`, fake models, real PostgreSQL) | 96 passed |
+| Whole backend suite with the real models, empty temporary database | 411 passed, 1 failed |
+| The same on the development database | 409 passed, 3 failed |
+| **Real SIP calls, real Whisper, Ollama and Qwen3-TTS** (`scripts/telephony_live_test.py`) between two Asterisk servers on one PC | all 9 scenarios passed |
+| Simulated SIP trunk (a second Asterisk) | outbound INVITE has the right number, caller ID and codecs; an inbound AI call worked |
+| **Public telephone network** | **not tested: no trunk, account or authorised number** |
+| Twilio | simulated only |
+
+The failures are product-knowledge tests, not telephony:
+
+- `test_knowledge_rag.py` (2, also before Phase 8): the development database holds sample
+  products with the same names as the test products. They pass on an empty database.
+- `test_real_product_conversation`: on the development database it fails for the same
+  reason. On an empty one it depends on the model's wording: failed in 2 runs, passed in 3.
+
+Live measurements: answers start after 3.2-4.9 s with speech on the GPU (PyTorch 2.11.0+cu126 and
+`app/tts/providers/qwen3_fast.py`); it was 11-18 s on the CPU.
+
+Bugs that only the live calls found, now fixed and covered by tests: a silent line never ended
+the customer's turn; an incoming caller's hang-up was not noticed; the caller ID was
+not sent to the trunk (checked live only).
+
+| # | Area | Tests (`test_telephony_calls.py` unless noted) |
+| --- | --- | --- |
+| 1 | Outbound initiation | `test_outbound_call_is_dialled_and_stored`, `test_duplicate_calls_are_prevented` |
+| 2 | Inbound handling | `test_inbound_call_is_answered_and_greeted`, `test_inbound_outside_business_hours` |
+| 3 | Answered | `test_answered_call_talks_to_the_existing_engine` |
+| 4-6 | Busy, rejected, failed | `test_unanswered_calls`, `test_asterisk_outcomes` (units) |
+| 7 | Audio streaming | `test_silent_line_still_ends_the_customers_turn`, `test_outbound_call_with_audio_in_both_directions` (Twilio) |
+| 8 | AI speech playback | `test_answered_call_talks_to_the_existing_engine`, `test_filler_covers_a_slow_answer` |
+| 9 | Interruption | `test_customer_interrupts_the_ai`, `test_the_greeting_cannot_be_interrupted` |
+| 10 | Human transfer | `test_customer_asks_for_a_person`, `test_failed_transfer_returns_to_the_ai` |
+| 11 | Termination | `test_cancel_before_anyone_answers`, `test_call_time_limit`, `test_asterisk_reports_an_incoming_caller_hanging_up` (units) |
+| 12 | Webhook authentication | `test_webhooks_without_a_valid_signature_are_refused` (Twilio) |
+| 13 | Provider disconnection | `test_provider_disconnects_during_a_call`, `test_lost_audio_without_any_report_closes_the_call` |
 
 ---
 

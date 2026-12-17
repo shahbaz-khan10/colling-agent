@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import enum
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -77,6 +78,21 @@ _ALLOWED: dict[State, set[State]] = {
     State.AI_SPEAKING: {State.LISTENING, State.INTERRUPTED},
     State.INTERRUPTED: {State.CUSTOMER_SPEAKING, State.LISTENING},
 }
+
+
+_CLAUSE_END = re.compile(r"[,;:]\s+|\s[–—-]\s")
+
+
+def speech_parts(text: str, *, long: int = 60, shortest: int = 15) -> list[str]:
+    """The sentences to speak one after another. A long first sentence is cut at a
+    comma, so the customer hears the start while the rest is being generated."""
+    parts = split_sentences(text) or [text]
+    first = parts[0]
+    if len(first) > long:
+        for m in _CLAUSE_END.finditer(first, shortest):
+            if len(first) - m.end() >= shortest:
+                return [first[: m.end()].strip(), first[m.end() :].strip(), *parts[1:]]
+    return parts
 
 
 @dataclass(frozen=True)
@@ -142,6 +158,8 @@ class _Turn:
     superseded: bool = False
     abandoned: bool = False  # timed out: the brain must not save it any more
     committing: bool = False
+    protected: bool = False  # cannot be interrupted (the AI disclosure on a phone call)
+    ends_session: bool = False  # close the session once this was said
     interrupted: bool = False
     reply: BrainReply | None = None
     task: asyncio.Task[None] | None = None
@@ -203,7 +221,9 @@ class VoiceSession:
 
     # --- lifecycle ---------------------------------------------------------------------
 
-    async def start(self) -> None:
+    async def start(self, opening: str | None = None, *, protect: bool = True, end_after: bool = False) -> None:
+        """`opening` is said before listening. While a protected opening plays, the
+        customer's audio is ignored; with `end_after` the session then ends."""
         self._emit(
             "ready",
             session_id=str(self.session_id),
@@ -215,11 +235,13 @@ class VoiceSession:
         )
         self._log("session_started", data={"tts_available": self._speaker.available})
         self._set_state(State.LISTENING)
+        if opening:
+            self._say(opening, protected=protect, ends_session=end_after)
 
     async def close(self, reason: str = "closed") -> None:
         if self.ended.is_set():
             return
-        self.end_reason = reason
+        self.end_reason = self.end_reason or reason  # the first reason is the real one
         for turn in (self._current, self._pending):
             if turn is not None:
                 turn.cancel.cancel(reason)
@@ -268,6 +290,8 @@ class VoiceSession:
     # --- frames --------------------------------------------------------------------------
 
     def _on_frame(self, frame: np.ndarray) -> None:
+        if self._current is not None and self._current.protected:
+            return
         try:
             prob = float(self._detector(frame))
         except Exception:  # noqa: BLE001
@@ -506,7 +530,8 @@ class VoiceSession:
         if not self._speaker.available:
             self._emit("text_only", turn=turn.number, text=text, reason="tts_unavailable")
             return self._finish_turn(turn)
-        sentences = split_sentences(text) or [text]
+        # Fixed prompts stay whole: callers may keep them ready as complete sentences.
+        sentences = speech_parts(text) if turn.kind == "reply" else split_sentences(text) or [text]
         tts_started = time.perf_counter()
         for i, sentence in enumerate(sentences):
             if turn.cancel.cancelled:
@@ -581,6 +606,8 @@ class VoiceSession:
         self._current = None
         if self.state in (State.PROCESSING, State.AI_SPEAKING):
             self._set_state(State.LISTENING)
+        if turn.ends_session:
+            self._spawn(self.close("opening_finished"))
 
     def _emit_metrics(self, turn: _Turn) -> None:
         m = turn.metrics
@@ -626,19 +653,22 @@ class VoiceSession:
             return
         self._reprompts += 1
         self._log("customer_silent", data={"action": "reprompt", "reprompts": self._reprompts})
+        self._say(self.config.reprompt_text)
+
+    def _say(self, text: str, *, protected: bool = False, ends_session: bool = False) -> None:
         self._turn_counter += 1
-        turn = _Turn(self._turn_counter, "prompt")
+        turn = _Turn(self._turn_counter, "prompt", protected=protected, ends_session=ends_session)
         self._current = turn
         self._set_state(State.PROCESSING)
-        turn.task = asyncio.create_task(self._run_prompt(turn))
+        turn.task = asyncio.create_task(self._run_prompt(turn, text))
 
-    async def _run_prompt(self, turn: _Turn) -> None:
+    async def _run_prompt(self, turn: _Turn, text: str) -> None:
         try:
-            await self._speak(turn, self.config.reprompt_text)
+            await self._speak(turn, text)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
-            logger.exception("Re-prompt failed")
+            logger.exception("Prompt failed")
             self._finish_turn(turn)
 
     # --- helpers ------------------------------------------------------------------------

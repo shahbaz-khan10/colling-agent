@@ -233,3 +233,23 @@ async def test_stream_error_line_raises() -> None:
 async def test_health_reports_version_and_loaded_models() -> None:
     health = await make(FakeOllama()).health()
     assert health.reachable and health.version == "9.9.9" and health.loaded_models == ("qwen3.5:4b",)
+
+
+async def test_preload_uses_the_context_size_of_the_chat() -> None:
+    """Ollama reloads a model (~8 s) when the context size differs from the loaded one."""
+    import json
+
+    bodies: list[dict[str, object]] = []
+    fake = FakeOllama()
+
+    def record(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/generate":
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, json={"done": True})
+        return fake(request)
+
+    provider = make(fake)
+    provider._client = httpx.AsyncClient(base_url="http://ollama.test", transport=httpx.MockTransport(record))
+    model = (await provider.list_models())[0].name
+    await provider.preload(model, "10m", num_ctx=8192)
+    assert bodies == [{"model": model, "keep_alive": "10m", "options": {"num_ctx": 8192}}]

@@ -128,7 +128,8 @@ async def test_real_product_conversation(started: datetime) -> None:
     # Every amount spoken is a real catalogue value (guardrails guarantee it; check anyway).
     for a in answers:
         assert all(any(abs(m - v) < Decimal("0.01") for v in ALLOWED) for m in money_amounts(a)), a
-    assert "79.99" in answers[1] or "71.99" in answers[1]  # follow-up "they" = AeroRun
+    # In digits or in words; follow-up "they" = AeroRun.
+    assert {Decimal("79.99"), Decimal("71.99")} & set(money_amounts(answers[1])), answers[1]
     assert "10" in answers[2] or "winter" in answers[2].lower()
     assert any(w in answers[3].lower() for w in ("no", "not", "can't", "cannot"))
     assert "studiomax" in answers[4].lower()

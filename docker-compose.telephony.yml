@@ -1,0 +1,92 @@
+# Telephony (Phase 8): Asterisk, the bridge between SIP and the backend.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.telephony.yml up -d asterisk
+#
+# Add `--profile telephony-test` (and the `testphone` service) for simulated phones.
+#
+# Everything is published on 127.0.0.1 only. For a real SIP trunk set
+# SIP_BIND_ADDRESS=0.0.0.0 and ASTERISK_EXTERNAL_ADDRESS to the public address,
+# and let only the SIP provider's addresses through the firewall. Never expose
+# the ARI port (8088): whoever can use it can place calls.
+
+services:
+  asterisk:
+    build: ./telephony/asterisk
+    image: ai-sales-calling-agent-asterisk
+    restart: unless-stopped
+    environment:
+      ASTERISK_ARI_USERNAME: ${ASTERISK_ARI_USERNAME:-sales-agent}
+      ASTERISK_ARI_PASSWORD: ${ASTERISK_ARI_PASSWORD:?ASTERISK_ARI_PASSWORD is required - see .env.example}
+      ASTERISK_ARI_APP: ${ASTERISK_ARI_APP:-sales-agent}
+      ASTERISK_EXTERNAL_ADDRESS: ${ASTERISK_EXTERNAL_ADDRESS:-127.0.0.1}
+      ASTERISK_RTP_START: ${ASTERISK_RTP_START:-10000}
+      ASTERISK_RTP_END: ${ASTERISK_RTP_END:-10040}
+      ASTERISK_SOFTPHONE_PASSWORD: ${ASTERISK_SOFTPHONE_PASSWORD:-}
+      ASTERISK_TEST_PHONE_HOST: ${ASTERISK_TEST_PHONE_HOST:-}
+      SIP_TRUNK_HOST: ${SIP_TRUNK_HOST:-}
+      SIP_TRUNK_PORT: ${SIP_TRUNK_PORT:-5060}
+      SIP_TRUNK_USERNAME: ${SIP_TRUNK_USERNAME:-}
+      SIP_TRUNK_PASSWORD: ${SIP_TRUNK_PASSWORD:-}
+      SIP_TRUNK_REGISTER: ${SIP_TRUNK_REGISTER:-true}
+      SIP_TRUNK_FROM_DOMAIN: ${SIP_TRUNK_FROM_DOMAIN:-}
+      SIP_TRUNK_CALLER_ID_IN: ${SIP_TRUNK_CALLER_ID_IN:-pai}
+      SIP_TRUNK_MATCH: ${SIP_TRUNK_MATCH:-}
+      SIP_TRUNK_CODECS: ${SIP_TRUNK_CODECS:-alaw,ulaw}
+    volumes:
+      - asterisk_recordings:/var/spool/asterisk/recording
+    ports:
+      - "127.0.0.1:${ASTERISK_ARI_PORT:-8088}:8088"
+      - "${SIP_BIND_ADDRESS:-127.0.0.1}:${SIP_PORT:-5060}:5060/udp"
+      - "${SIP_BIND_ADDRESS:-127.0.0.1}:${ASTERISK_RTP_START:-10000}-${ASTERISK_RTP_END:-10040}:${ASTERISK_RTP_START:-10000}-${ASTERISK_RTP_END:-10040}/udp"
+    networks: [internal]
+
+  testphone:
+    profiles: [telephony-test]
+    image: ai-sales-calling-agent-asterisk
+    entrypoint: ["/bin/sh", "/testphone.sh"]
+    environment:
+      PBX_HOST: asterisk
+      TEST_PHONE_ARI_PASSWORD: ${ASTERISK_ARI_PASSWORD:?ASTERISK_ARI_PASSWORD is required - see .env.example}
+    volumes:
+      - ./telephony/testphone/entrypoint.sh:/testphone.sh:ro
+      - testphone_calls:/calls
+    ports:
+      - "127.0.0.1:${TEST_PHONE_ARI_PORT:-8089}:8088"
+    networks: [internal]
+
+  backend:
+    environment:
+      TELEPHONY_PROVIDER: ${TELEPHONY_PROVIDER:-none}
+      TELEPHONY_API_KEY: ${TELEPHONY_API_KEY:-}
+      # No value here = passed on from .env if set, otherwise the backend's default.
+      TELEPHONY_CALLER_ID:
+      TELEPHONY_DEFAULT_REGION:
+      TELEPHONY_ALLOWED_COUNTRIES:
+      TELEPHONY_TEST_EXTENSIONS:
+      TELEPHONY_HANDOFF_TARGETS:
+      TELEPHONY_HANDOFF_TIMEOUT_S:
+      TELEPHONY_RING_TIMEOUT_S:
+      TELEPHONY_MAX_CALL_MINUTES:
+      TELEPHONY_CALLS_PER_MINUTE:
+      TELEPHONY_MAX_ATTEMPTS_PER_DAY:
+      TELEPHONY_TIMEZONE:
+      TELEPHONY_OUTBOUND_HOURS:
+      TELEPHONY_BUSINESS_HOURS:
+      TELEPHONY_OUTBOUND_GREETING:
+      TELEPHONY_INBOUND_GREETING:
+      TELEPHONY_CLOSED_MESSAGE:
+      TELEPHONY_FILLER_AFTER_MS:
+      TELEPHONY_FILLER_TEXT:
+      TELEPHONY_RECORDING_ENABLED:
+      TELEPHONY_RECORDING_RETENTION_DAYS:
+      TWILIO_ACCOUNT_SID:
+      TWILIO_AUTH_TOKEN:
+      TELEPHONY_PUBLIC_URL:
+      ASTERISK_ARI_URL: http://asterisk:8088
+      ASTERISK_ARI_USERNAME: ${ASTERISK_ARI_USERNAME:-sales-agent}
+      ASTERISK_ARI_PASSWORD: ${ASTERISK_ARI_PASSWORD:-}
+      ASTERISK_ARI_APP: ${ASTERISK_ARI_APP:-sales-agent}
+
+volumes:
+  asterisk_recordings:
+  testphone_calls:

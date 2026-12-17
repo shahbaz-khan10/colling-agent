@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Any
 
 from app.ai.providers import (
     ChatMessage,
@@ -60,9 +61,9 @@ class LLMService:
     def streaming_enabled(self) -> bool:
         return self.settings.ai_streaming_enabled
 
-    def options(self) -> GenerationOptions:
+    def options(self, **changes: Any) -> GenerationOptions:
         s = self.settings
-        return GenerationOptions(
+        options = GenerationOptions(
             temperature=s.ai_temperature,
             top_p=s.ai_top_p,
             max_tokens=s.ai_max_tokens,
@@ -70,6 +71,7 @@ class LLMService:
             enable_thinking=s.ai_enable_thinking,
             keep_alive=s.ollama_keep_alive,
         )
+        return replace(options, **changes) if changes else options
 
     def _log(
         self,
@@ -105,10 +107,12 @@ class LLMService:
             extra["error_code"] = error.code
         logger.log(20 if status == "ok" else 30, "llm generation", extra=extra)
 
-    async def generate(self, messages: list[ChatMessage]) -> tuple[ChatResult, GenerationMetrics]:
+    async def generate(
+        self, messages: list[ChatMessage], *, options: GenerationOptions | None = None
+    ) -> tuple[ChatResult, GenerationMetrics]:
         start = time.perf_counter()
         try:
-            result = await self.provider.chat(messages, model=self.model, options=self.options())
+            result = await self.provider.chat(messages, model=self.model, options=options or self.options())
         except LLMError as exc:
             metrics = GenerationMetrics(wall_ms=round((time.perf_counter() - start) * 1000, 2))
             self._log("error", metrics, None, streamed=False, error=exc)
@@ -189,7 +193,9 @@ class LLMService:
     async def preload(self) -> None:
         start = time.perf_counter()
         try:
-            await self.provider.preload(self.model, self.settings.ollama_keep_alive)
+            await self.provider.preload(
+                self.model, self.settings.ollama_keep_alive, num_ctx=self.settings.ai_num_ctx
+            )
         except LLMError as exc:
             logger.warning("Model preload skipped", extra={"model": self.model, "reason": exc.message})
             return

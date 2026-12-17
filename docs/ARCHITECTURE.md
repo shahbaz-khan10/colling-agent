@@ -524,6 +524,12 @@ inside the AI step of the turn.
 | `embedding_model` | |
 | `created_at` | |
 
+## Sales intelligence (Phase 7)
+
+`app/sales/` plugs into `ConversationService`: rules read the conversation, the catalogue
+advisor picks products, the guardrails check the reply, and leads are stored after the turn.
+See [SALES.md](SALES.md).
+
 ## Data model
 
 ```
@@ -612,7 +618,7 @@ created_at / updated_at                     created_at
 | Scanned PDFs | an OCR step in `importers.parse_document` |
 | Per-tenant catalogues | `organization_id` is already on products and documents; filter in `KnowledgeService` once authentication exists |
 | Another LLM backend | a new `LLMProvider` in `app/ai/providers/`, selected by `AI_PROVIDER` |
-| Telephone calls (SIP) | a transport that feeds `VoiceSession.feed_audio()` with 8 kHz→16 kHz call audio and plays its `audio` events; the engine does not depend on WebSockets |
+| Another telephony provider | a `TelephonyProvider` in `app/telephony/providers/`, selected by `TELEPHONY_PROVIDER` (see [TELEPHONY.md](TELEPHONY.md)) |
 | Lower latency | a faster or GPU TTS behind `TTSProvider`; start TTS from `chat_stream()` sentences; a streaming STT behind `Transcriber` |
 | Better end-of-turn detection | replace `looks_incomplete()` / the `Endpointer` rules with a trained turn-detection model |
 | Another TTS engine | a new `TTSProvider` in `app/tts/providers/`, selected by `TTS_PROVIDER`; list only voices verified on that model |
@@ -622,3 +628,20 @@ created_at / updated_at                     created_at
 | New external service (LLM, STT, TTS, telephony) | a client under `services/` and its settings in `core/config.py`. Add a component to the health report only once it really exists. |
 | Background or real-time work (calls, streaming audio) | a separate worker or media service in `docker-compose.yml` on the same network |
 | New dashboard module | replace the placeholder by adding `src/app/<slug>/page.tsx`. It takes precedence over `[module]`. |
+
+## Login and CRM (Phase 9)
+
+`app/auth/` holds users, sessions and roles; `app/auth/deps.py` gives endpoints the signed-in user.
+`app/crm/service.py` is everything users do, and the only place that decides what they may see
+(`visible`). `app/crm/sync.py` enters finished calls: `CallService` calls it after each call, and a
+background pass (`app/crm/runtime.py`) catches up on missed ones. `leads.status` stays the Phase 7
+result of the conversations; `leads.pipeline_status` is where the team stands. The browser talks to
+`/api/auth` and `/api/crm` on the Next.js server, which keeps the token in an httpOnly cookie.
+Details: [CRM.md](CRM.md).
+
+## Analytics (Phase 10)
+
+`app/analytics/` only reads: `filters.py` (checked parameters, periods in the business time
+zone), `service.py` (SQL aggregates, limited by `crm.service.visible`), `reports.py` (rows, CSV,
+Excel). The frontend draws its charts as SVG without a chart library
+(`components/analytics/charts.tsx`). Details: [ANALYTICS.md](ANALYTICS.md).

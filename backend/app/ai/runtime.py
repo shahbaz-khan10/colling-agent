@@ -17,6 +17,11 @@ from app.core.config import Settings
 from app.core.exceptions import error_response
 from app.core.logging import get_logger
 from app.database.session import get_sessionmaker
+from app.knowledge.retriever import ProductKnowledgeRetriever
+from app.sales.advisor import SalesAdvisor
+from app.sales.playbook import load_playbook
+from app.sales.service import SalesService
+from app.sales.store import SalesStore
 
 logger = get_logger(__name__)
 
@@ -48,8 +53,20 @@ def build_runtime(
     provider = provider or create_provider(settings)
     llm = LLMService(provider, settings)
     store = ConversationStore(lambda: get_sessionmaker()())
+    sales = None
+    if settings.sales_enabled:
+        # Products are only recommended when there is a catalogue behind the retriever.
+        catalogue = knowledge.service if isinstance(knowledge, ProductKnowledgeRetriever) else None
+        sales = SalesService(
+            store=SalesStore(lambda: get_sessionmaker()()),
+            playbook=load_playbook(settings.sales_playbook_file),
+            advisor=SalesAdvisor(catalogue, max_products=settings.knowledge_max_products)
+            if catalogue and settings.knowledge_enabled
+            else None,
+            default_currency=settings.knowledge_default_currency,
+        )
     conversations = ConversationService(
-        llm=llm, store=store, knowledge=knowledge or NoKnowledgeRetriever(), settings=settings
+        llm=llm, store=store, knowledge=knowledge or NoKnowledgeRetriever(), settings=settings, sales=sales
     )
     return AIRuntime(provider=provider, llm=llm, conversations=conversations)
 

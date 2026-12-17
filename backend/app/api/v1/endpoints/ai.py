@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
 
 from app.ai.providers import LLMError
@@ -32,13 +32,23 @@ from app.ai.schemas import (
 from app.ai.services import TurnResult
 from app.ai.providers.ollama_provider import normalize_model_name
 from app.api.deps import SettingsDep
-from app.core.exceptions import AppError
+from app.core.exceptions import AppError, NotFoundError
 from app.core.logging import get_logger, request_id_ctx
-from app.models import ResponseMode
+from app.models import ConversationChannel, ResponseMode
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/ai", tags=["ai"])
+
+
+async def _public_conversation(conversation_id: uuid.UUID, service: ConversationServiceDep) -> uuid.UUID:
+    """These endpoints need no sign-in, so phone calls with customers are not available here."""
+    if (await service.store.get(conversation_id)).channel is ConversationChannel.PHONE:
+        raise NotFoundError("Phone calls are shown in the CRM.")
+    return conversation_id
+
+
+PublicId = Annotated[uuid.UUID, Depends(_public_conversation)]
 
 
 def _chat_response(turn: TurnResult) -> ChatResponse:
@@ -160,7 +170,7 @@ async def list_conversations(
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationRead, summary="Get a conversation")
-async def get_conversation(conversation_id: uuid.UUID, service: ConversationServiceDep) -> ConversationRead:
+async def get_conversation(conversation_id: PublicId, service: ConversationServiceDep) -> ConversationRead:
     return ConversationRead.model_validate(await service.store.get(conversation_id))
 
 
@@ -170,7 +180,7 @@ async def get_conversation(conversation_id: uuid.UUID, service: ConversationServ
     summary="Messages of one conversation, oldest first",
 )
 async def get_messages(
-    conversation_id: uuid.UUID,
+    conversation_id: PublicId,
     service: ConversationServiceDep,
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -186,7 +196,7 @@ async def get_messages(
     response_model=ConversationRead,
     summary="Clear all messages but keep the conversation",
 )
-async def reset_conversation(conversation_id: uuid.UUID, service: ConversationServiceDep) -> ConversationRead:
+async def reset_conversation(conversation_id: PublicId, service: ConversationServiceDep) -> ConversationRead:
     return ConversationRead.model_validate(await service.store.reset(conversation_id))
 
 
@@ -195,7 +205,7 @@ async def reset_conversation(conversation_id: uuid.UUID, service: ConversationSe
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a conversation and its messages",
 )
-async def delete_conversation(conversation_id: uuid.UUID, service: ConversationServiceDep) -> Response:
+async def delete_conversation(conversation_id: PublicId, service: ConversationServiceDep) -> Response:
     await service.store.delete(conversation_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

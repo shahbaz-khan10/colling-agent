@@ -99,6 +99,8 @@ def build_system_prompt(
     mode: ResponseMode,
     limits: ResponseLimits,
     knowledge: list[KnowledgeSnippet],
+    call_context: str | None = None,
+    sales_guidance: str | None = None,
 ) -> str:
     sections = [
         _identity(persona),
@@ -120,6 +122,8 @@ def build_system_prompt(
         "ask what matters most to the customer.",
         _knowledge_block(knowledge),
     ]
+    if sales_guidance:
+        sections.append(f"THIS CUSTOMER (advice for your next reply; do not read it out):\n{sales_guidance}")
     if mode == "phone":
         sections.append(
             "PHONE CALL MODE:\n"
@@ -128,6 +132,8 @@ def build_system_prompt(
             "- Plain spoken words only: no markdown, lists, bullet points, headings, emojis or links.\n"
             "- Say numbers and abbreviations the way a person would speak them."
         )
+        if call_context:
+            sections.append(f"THIS CALL:\n{call_context}")
     else:
         sections.append(
             "TEXT CHAT MODE:\n"

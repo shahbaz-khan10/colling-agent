@@ -1,10 +1,11 @@
 """ORM models.
 
 Every model must be imported here so Alembic autogenerate can see it.
-Planned for later phases: Customer, Campaign, Call, Order, AIAgent.
+Planned for later phases: Campaign, Order, AIAgent.
 Each will reference `organizations.id`.
 """
 
+from app.models.call import Call, CallDirection, CallStatus, DoNotCall, HandoffStatus
 from app.models.conversation import (
     Conversation,
     ConversationChannel,
@@ -13,6 +14,15 @@ from app.models.conversation import (
     ResponseMode,
 )
 from app.models.conversation_event import ConversationEvent
+from app.models.crm import (
+    Activity,
+    ActivityKind,
+    Customer,
+    FollowUp,
+    FollowUpKind,
+    FollowUpStatus,
+    PipelineStatus,
+)
 from app.models.organization import Organization
 from app.models.product import (
     ChunkKind,
@@ -22,9 +32,15 @@ from app.models.product import (
     Product,
     StockStatus,
 )
-from app.models.user import User, UserRole
+from app.models.sales import Lead, LeadAssessment, LeadStatus, OutcomeType, SalesOutcome
+from app.models.user import User, UserRole, UserSession
 
 __all__ = [
+    "Call",
+    "CallDirection",
+    "CallStatus",
+    "DoNotCall",
+    "HandoffStatus",
     "Conversation",
     "ChunkKind",
     "ConversationChannel",
@@ -33,11 +49,24 @@ __all__ = [
     "DocumentType",
     "KnowledgeChunk",
     "KnowledgeDocument",
+    "Lead",
+    "LeadAssessment",
+    "LeadStatus",
     "MessageRole",
     "Organization",
+    "OutcomeType",
     "Product",
     "ResponseMode",
+    "SalesOutcome",
     "StockStatus",
     "User",
     "UserRole",
+    "UserSession",
+    "Activity",
+    "ActivityKind",
+    "Customer",
+    "FollowUp",
+    "FollowUpKind",
+    "FollowUpStatus",
+    "PipelineStatus",
 ]

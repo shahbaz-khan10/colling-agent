@@ -274,6 +274,8 @@ class OllamaProvider(LLMProvider):
         }
         if options.keep_alive:
             payload["keep_alive"] = options.keep_alive
+        if options.response_schema:
+            payload["format"] = options.response_schema
         # Only models that report "thinking" accept the flag; for them it must be
         # set explicitly, because some default to reasoning (slow for phone calls).
         if info.supports("thinking"):
@@ -375,10 +377,13 @@ class OllamaProvider(LLMProvider):
             await response.aclose()
         raise LLMResponseError("Ollama stream ended without a final message.")
 
-    async def preload(self, model: str, keep_alive: str | None = None) -> None:
+    async def preload(self, model: str, keep_alive: str | None = None, *, num_ctx: int | None = None) -> None:
         """Load the model into memory (an empty prompt loads without generating)."""
         await self.ensure_model_ready(model)
         body: dict[str, Any] = {"model": model}
         if keep_alive:
             body["keep_alive"] = keep_alive
+        if num_ctx:
+            # Must match the chat requests: Ollama reloads the model for another context size.
+            body["options"] = {"num_ctx": num_ctx}
         await self._request_json("POST", "/api/generate", json_body=body, model=model)

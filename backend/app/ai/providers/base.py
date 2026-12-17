@@ -10,7 +10,7 @@ from __future__ import annotations
 import abc
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 Role = Literal["system", "user", "assistant"]
 
@@ -29,6 +29,8 @@ class GenerationOptions:
     num_ctx: int
     enable_thinking: bool = False
     keep_alive: str | None = None
+    # A JSON schema the reply must follow (None = free text).
+    response_schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -158,7 +160,7 @@ class LLMProvider(abc.ABC):
         self, messages: list[ChatMessage], *, model: str, options: GenerationOptions
     ) -> AsyncIterator[StreamChunk]: ...
 
-    async def preload(self, model: str, keep_alive: str | None = None) -> None:  # noqa: B027
+    async def preload(self, model: str, keep_alive: str | None = None, *, num_ctx: int | None = None) -> None:  # noqa: B027
         """Optionally load a model into memory. Default: no-op."""
 
     async def aclose(self) -> None:  # noqa: B027

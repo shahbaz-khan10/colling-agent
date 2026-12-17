@@ -51,6 +51,11 @@ class FactSheet:
     price_quotable: bool = False
     stock_current: bool = False
     current_offers: int = 0
+    # For comparing products (Phase 7). `price`: what it costs now, after a current offer.
+    price: Decimal | None = None
+    currency: str = ""
+    category: str | None = None
+    available: bool | None = None  # None: must be confirmed
 
 
 def build_fact_sheet(
@@ -70,6 +75,7 @@ def build_fact_sheet(
         head += f" ({', '.join(extras)})"
     lines = [head]
     currency = product.currency or default_currency
+    sheet.currency, sheet.category = currency, product.category
 
     # Price: quoted only when confirmed recently.
     if product.price is None:
@@ -81,6 +87,7 @@ def build_fact_sheet(
         )
     else:
         sheet.price_quotable = True
+        sheet.price = product.price
         sheet.prices.append(product.price)
         lines.append(f"- Price: {money(product.price, currency)} (confirmed {_day(product.price_updated_at)}).")
 
@@ -95,6 +102,7 @@ def build_fact_sheet(
         lines.append("- Offers and discounts: none current. Do not offer or suggest a discount.")
     for offer in current:
         parts = [f'- Current offer: "{offer.title}"']
+        before = len(sheet.prices)
         if offer.discount_percent is not None:
             pct = offer.discount_percent.normalize()
             parts.append(f"{pct:f}% off")
@@ -110,6 +118,8 @@ def build_fact_sheet(
                 final = max(product.price - offer.discount_amount, Decimal(0))
                 sheet.prices.append(final)
                 parts.append(f"price after the offer {money(final, currency)}")
+        if sheet.price is not None and len(sheet.prices) > before:
+            sheet.price = min(sheet.price, sheet.prices[-1])  # the price after this offer
         if offer.description:
             parts.append(offer.description)
         if offer.valid_until:
@@ -126,6 +136,7 @@ def build_fact_sheet(
         lines.append("- Stock: the stock information is out of date. Say availability needs to be confirmed.")
     else:
         sheet.stock_current = True
+        sheet.available = status in (StockStatus.IN_STOCK, StockStatus.LOW_STOCK)
         sheet.in_stock = status in (StockStatus.IN_STOCK, StockStatus.LOW_STOCK)
         qty = f", {product.stock_quantity} units" if product.stock_quantity is not None and sheet.in_stock else ""
         when = f" (updated {_day(product.stock_updated_at)})" if product.stock_updated_at else ""

@@ -21,7 +21,7 @@ import uuid
 import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.ai.knowledge import KnowledgeRetriever, KnowledgeSnippet
@@ -33,12 +33,14 @@ from app.ai.services.llm_service import LLMService
 from app.core.config import Settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger
-from app.models import Conversation, ConversationChannel, ConversationMessage, ResponseMode
+from app.sales.service import SalesService, TurnPlan
+from app.models import Conversation, ConversationChannel, ConversationMessage, MessageRole, ResponseMode
 
 logger = get_logger("app.ai.conversation")
 
 # Text chat may run a little longer than a spoken reply.
 _CHAT_MODE_MULTIPLIER = 3
+_WHOLE = 1000  # messages; far more than a call has
 
 
 class MessageTooLongError(AppError):
@@ -77,6 +79,7 @@ class _Prepared:
     shaper: ResponseShaper
     knowledge: list[KnowledgeSnippet]
     knowledge_ms: float
+    plan: TurnPlan | None = None
 
     @property
     def knowledge_used(self) -> int:
@@ -91,7 +94,11 @@ class ConversationService:
         store: ConversationStore,
         knowledge: KnowledgeRetriever,
         settings: Settings,
+        sales: SalesService | None = None,
     ) -> None:
+        self.sales = sales
+        if sales is not None:
+            store.on_change = sales.on_messages_changed
         self.llm = llm
         self.store = store
         self.knowledge = knowledge
@@ -138,8 +145,13 @@ class ConversationService:
             return await self.store.get(conversation_id)
         return await self.store.create(mode=mode or ResponseMode.PHONE, channel=channel)
 
-    async def _prepare(self, conversation: Conversation, text: str) -> _Prepared:
-        history = await self.store.context(conversation.id, self.settings.ai_context_messages)
+    async def _prepare(self, conversation: Conversation, text: str, call_context: str | None = None) -> _Prepared:
+        limit = self.settings.ai_context_messages
+        # The sales state needs the whole conversation; the model gets the recent part.
+        everything = await self.store.context(conversation.id, _WHOLE if self.sales else limit)
+        history = everything[-limit:] if limit else []
+        while history and history[0].role is not MessageRole.USER:
+            history.pop(0)
         started = time.perf_counter()
         try:
             snippets = await self.knowledge.retrieve(text, conversation_id=conversation.id, history=history)
@@ -148,6 +160,13 @@ class ConversationService:
             # (every product detail is then treated as unknown).
             logger.exception("Knowledge retrieval failed", extra={"conversation_id": str(conversation.id)})
             snippets = []
+        plan: TurnPlan | None = None
+        if self.sales is not None:
+            try:
+                plan = await self.sales.plan(text, everything, snippets)
+                snippets = plan.snippets
+            except Exception:
+                logger.exception("Sales guidance failed", extra={"conversation_id": str(conversation.id)})
         knowledge_ms = round((time.perf_counter() - started) * 1000, 2)
         limits = self.limits(conversation.response_mode)
         system = build_system_prompt(
@@ -155,18 +174,26 @@ class ConversationService:
             mode=conversation.response_mode.value,  # type: ignore[arg-type]
             limits=limits,
             knowledge=snippets,
+            call_context=call_context,
+            sales_guidance=plan.guidance if plan else None,
         )
         messages = [ChatMessage("system", system)]
         messages += [ChatMessage(m.role.value, m.content) for m in history]  # type: ignore[arg-type]
         messages.append(ChatMessage("user", text))
+        catalogue = any(s.product_id or s.kind != "fact" for s in snippets)
+        facts = VerifiedFacts.from_snippets(snippets) if catalogue else None
+        if facts is not None and plan is not None:
+            facts = replace(facts, budget=plan.budget)
         shaper = ResponseShaper(
             max_sentences=limits.max_sentences,
             max_chars=limits.max_chars,
             has_verified_knowledge=bool(snippets),
             # Catalogue knowledge: every price/discount/stock claim must match it.
-            facts=VerifiedFacts.from_snippets(snippets) if any(s.product_id or s.kind != "fact" for s in snippets) else None,
+            facts=facts,
+            unwanted=plan.unwanted if plan else None,
+            instead=plan.instead if plan else None,
         )
-        return _Prepared(conversation, messages, shaper, snippets, knowledge_ms)
+        return _Prepared(conversation, messages, shaper, snippets, knowledge_ms, plan)
 
     def _reply(
         self,
@@ -179,6 +206,7 @@ class ConversationService:
         streamed: bool,
         knowledge: list[KnowledgeSnippet],
         knowledge_ms: float,
+        plan: TurnPlan | None = None,
     ) -> AssistantReply:
         meta: dict[str, Any] = {
             "mode": mode.value,
@@ -194,6 +222,8 @@ class ConversationService:
             "knowledge_products": list(dict.fromkeys(k.product_id for k in knowledge if k.product_id)),
             "first_token_ms": first_token_ms,
         }
+        if plan is not None:
+            meta["sales"] = plan.meta | {"left_out": outcome.left_out}
         if result is not None:
             meta["provider_timings_ms"] = {
                 "load": result.timings.load_ms,
@@ -233,17 +263,24 @@ class ConversationService:
         mode: ResponseMode | None = None,
         channel: ConversationChannel = ConversationChannel.API,
         before_commit: Callable[[], bool] | None = None,
+        call_context: str | None = None,
     ) -> TurnResult:
-        """`before_commit` runs just before the exchange is saved; returning False
+        """`call_context` tells the model about the phone call it is on. `before_commit` runs just before the exchange is saved; returning False
         drops the turn (nothing is stored) and raises TurnSupersededError."""
         text = self._validate_text(text)
         started = time.perf_counter()
         await self.llm.ensure_ready()
         conversation = await self._resolve(conversation_id, mode, channel)
         async with self._lock_for(conversation.id):
-            prepared = await self._prepare(conversation, text)
-            result, metrics = await self.llm.generate(prepared.messages)
-            outcome = prepared.shaper.shape(result.content)
+            prepared = await self._prepare(conversation, text, call_context)
+            result: ChatResult | None = None
+            model_ms = 0.0
+            if prepared.plan is not None and prepared.plan.reply is not None:
+                outcome = PolicyOutcome(text=prepared.plan.reply)
+            else:
+                result, metrics = await self.llm.generate(prepared.messages)
+                model_ms = metrics.wall_ms
+                outcome = prepared.shaper.shape(result.content)
             total_ms = round((time.perf_counter() - started) * 1000, 2)
             reply = self._reply(
                 outcome,
@@ -253,7 +290,7 @@ class ConversationService:
                 first_token_ms=None,
                 streamed=False,
                 knowledge=prepared.knowledge,
-                knowledge_ms=prepared.knowledge_ms,
+                knowledge_ms=prepared.knowledge_ms, plan=prepared.plan,
             )
             if before_commit is not None and not before_commit():
                 raise TurnSupersededError("The turn was withdrawn before it was saved.")
@@ -262,7 +299,7 @@ class ConversationService:
             )
         self._log_turn(conversation.id, outcome)
         return TurnResult(
-            conversation, user_msg, assistant_msg, outcome, result, total_ms, metrics.wall_ms, None
+            conversation, user_msg, assistant_msg, outcome, result, total_ms, model_ms, None
         )
 
     async def chat_stream(
@@ -289,18 +326,21 @@ class ConversationService:
             result: ChatResult | None = None
             first_token_ms: float | None = None
             model_ms = 0.0
-            async with aclosing(self.llm.stream(prepared.messages)) as chunks:
-                async for chunk, metrics in chunks:
-                    first_token_ms, model_ms = metrics.first_token_ms, metrics.wall_ms
-                    if chunk.done:
-                        result = chunk.result
-                        break
-                    for sentence in shaper.feed(chunk.delta):
-                        yield "delta", sentence
-                    if shaper.stopped:
-                        # Limit reached or rule broken: stop the model generating more.
-                        break
-            tail, outcome = shaper.finish()
+            if prepared.plan is not None and prepared.plan.reply is not None:
+                tail, outcome = [prepared.plan.reply], PolicyOutcome(text=prepared.plan.reply)
+            else:
+                async with aclosing(self.llm.stream(prepared.messages)) as chunks:
+                    async for chunk, metrics in chunks:
+                        first_token_ms, model_ms = metrics.first_token_ms, metrics.wall_ms
+                        if chunk.done:
+                            result = chunk.result
+                            break
+                        for sentence in shaper.feed(chunk.delta):
+                            yield "delta", sentence
+                        if shaper.stopped:
+                            # Limit reached or rule broken: stop the model generating more.
+                            break
+                tail, outcome = shaper.finish()
             for sentence in tail:
                 yield "delta", sentence
 
@@ -313,7 +353,7 @@ class ConversationService:
                 first_token_ms=first_token_ms,
                 streamed=True,
                 knowledge=prepared.knowledge,
-                knowledge_ms=prepared.knowledge_ms,
+                knowledge_ms=prepared.knowledge_ms, plan=prepared.plan,
             )
             conversation, user_msg, assistant_msg = await self.store.append_exchange(
                 conversation.id, text, reply

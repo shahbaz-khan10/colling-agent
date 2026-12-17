@@ -1,0 +1,14 @@
+{
+  "stages": {
+    "understand_budget": { "enabled": true },
+    "explain_benefits": { "goal": "Explain what a feature means for this customer's own use, in simple words." }
+  },
+  "objections": {
+    "needs_time": "Say that taking time is completely fine. Offer to answer one open question, nothing more."
+  },
+  "weights": { "interest": 30, "budget": 20, "requirements": 20, "readiness": 20, "timeline": 10 },
+  "interested_from": 35,
+  "qualified_from": 60,
+  "max_objection_replies": 2,
+  "next_step": "You cannot take the order yourself. Say that a person from the team completes the order, and that they can ask to talk to a person now."
+}

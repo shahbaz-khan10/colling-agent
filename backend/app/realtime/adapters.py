@@ -27,8 +27,16 @@ class STTTranscriber:
 
 
 class ConversationBrain:
-    def __init__(self, conversations: ConversationService) -> None:
+    def __init__(
+        self,
+        conversations: ConversationService,
+        *,
+        channel: ConversationChannel = ConversationChannel.VOICE,
+        call_context: str | None = None,
+    ) -> None:
         self._conversations = conversations
+        self._channel = channel
+        self._call_context = call_context
 
     async def reply(
         self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
@@ -37,8 +45,9 @@ class ConversationBrain:
             text,
             conversation_id=conversation_id,
             mode=ResponseMode.PHONE,
-            channel=ConversationChannel.VOICE,
+            channel=self._channel,
             before_commit=before_commit,
+            call_context=self._call_context,
         )
         return BrainReply(
             conversation_id=turn.conversation.id,

@@ -29,6 +29,7 @@ from app.realtime.adapters import ConversationBrain, STTTranscriber, TTSSpeaker
 from app.realtime.engine import VoiceSession
 from app.realtime.events import read_events
 from app.realtime.runtime import RealtimeRuntime
+from app.realtime.status import component_status
 from app.realtime.schemas import (
     ComponentStatus,
     ConversationEventRead,
@@ -51,31 +52,10 @@ _CLOSE_TRY_AGAIN = 1013
 _CLOSE_POLICY = 1008
 
 
-async def _component_status(app: Any) -> dict[str, ComponentStatus]:
-    rt: RealtimeRuntime = app.state.realtime
-    stt: STTService = app.state.stt.service
-    tts: TTSService = app.state.tts.service
-    ai: AIRuntime = app.state.ai
-
-    st = await stt.status()
-    tt = await tts.status()
-    try:
-        llm = await ai.llm.status()
-        ai_ready, ai_detail = llm.status == "ok", llm.message or llm.model
-    except Exception as exc:  # noqa: BLE001
-        ai_ready, ai_detail = False, type(exc).__name__
-    return {
-        "vad": ComponentStatus(ready=rt.vad_ready, detail=rt.vad_error or rt.vad_name),
-        "stt": ComponentStatus(ready=st.ready, detail=st.load_error or st.message or st.model),
-        "ai": ComponentStatus(ready=ai_ready, detail=ai_detail),
-        "tts": ComponentStatus(ready=tt.ready, detail=tt.load_error or tt.message or tt.model),
-    }
-
-
 @router.get("/health", response_model=RealtimeHealthResponse, summary="Readiness of the voice conversation engine")
 async def realtime_health(request: Request) -> JSONResponse:
     rt: RealtimeRuntime = request.app.state.realtime
-    parts = await _component_status(request.app)
+    parts = await component_status(request.app)
     required = all(parts[k].ready for k in ("vad", "stt", "ai"))
     overall = "ok" if required and parts["tts"].ready else ("degraded" if required else "unavailable")
     message = None
@@ -155,7 +135,7 @@ async def voice_conversation(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         return
 
-    parts = await _component_status(app)
+    parts = await component_status(app)
     missing = [k for k in ("vad", "stt", "ai") if not parts[k].ready]
     if missing:
         await _reject(ws, "engine_unavailable", f"Voice conversations need: {', '.join(missing)}.", _CLOSE_TRY_AGAIN)

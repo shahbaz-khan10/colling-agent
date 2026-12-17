@@ -470,3 +470,17 @@ def test_endpointer_strict_mode_needs_longer_louder_speech() -> None:
     ep.strict = True
     assert not any(isinstance(ep.process(f, p), SpeechStarted) for f, p in _frames([(0.7, 20)]))
     assert any(isinstance(ep.process(f, p), SpeechStarted) for f, p in _frames([(0.9, 8)]))
+
+
+def test_a_long_first_sentence_is_started_early() -> None:
+    from app.realtime.engine import speech_parts
+
+    text = "I am an AI assistant for Demo Store, and I can answer questions about our products. Ask me."
+    assert speech_parts(text) == [
+        "I am an AI assistant for Demo Store,",
+        "and I can answer questions about our products.",
+        "Ask me.",
+    ]
+    assert speech_parts("Yes, we do. It is black.") == ["Yes, we do.", "It is black."]
+    whole = "The professional camera set with the two lenses costs $1,299 in our store."
+    assert speech_parts(whole) == [whole]  # never inside a number

@@ -9,7 +9,7 @@ model is generating.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -59,6 +59,12 @@ def _title_from(text: str) -> str:
 class ConversationStore:
     def __init__(self, session_factory: Callable[[], Session]) -> None:
         self._session_factory = session_factory
+        # Called with the conversation id after its messages changed. Must not raise.
+        self.on_change: Callable[[uuid.UUID], Awaitable[None]] | None = None
+
+    async def _changed(self, conversation_id: uuid.UUID) -> None:
+        if self.on_change is not None:
+            await self.on_change(conversation_id)
 
     async def _run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         return await anyio.to_thread.run_sync(partial(fn, *args, **kwargs))
@@ -96,10 +102,13 @@ class ConversationStore:
             return self._get_or_raise(session, conversation_id)
 
     def _list(self, limit: int, offset: int) -> tuple[list[Conversation], int]:
+        """Without phone calls: those belong to customers and are only shown in the CRM."""
+        public = Conversation.channel != ConversationChannel.PHONE
         with self._session_factory() as session:
-            total = session.scalar(select(func.count()).select_from(Conversation)) or 0
+            total = session.scalar(select(func.count()).select_from(Conversation).where(public)) or 0
             items = session.scalars(
                 select(Conversation)
+                .where(public)
                 .order_by(func.coalesce(Conversation.last_message_at, Conversation.created_at).desc())
                 .limit(limit)
                 .offset(offset)
@@ -275,20 +284,27 @@ class ConversationStore:
     async def append_exchange(
         self, conversation_id: uuid.UUID, user_content: str, reply: AssistantReply
     ) -> tuple[Conversation, ConversationMessage, ConversationMessage]:
-        return await self._run(self._append_exchange, conversation_id, user_content, reply)
+        result = await self._run(self._append_exchange, conversation_id, user_content, reply)
+        await self._changed(conversation_id)
+        return result
 
     async def record_interruption(
         self, conversation_id: uuid.UUID, message_id: uuid.UUID, spoken_text: str
     ) -> ConversationMessage:
-        return await self._run(self._record_interruption, conversation_id, message_id, spoken_text)
+        message = await self._run(self._record_interruption, conversation_id, message_id, spoken_text)
+        await self._changed(conversation_id)
+        return message
 
     async def discard_exchange(
         self, conversation_id: uuid.UUID, user_message_id: uuid.UUID, assistant_message_id: uuid.UUID
     ) -> None:
         await self._run(self._discard_exchange, conversation_id, user_message_id, assistant_message_id)
+        await self._changed(conversation_id)
 
     async def reset(self, conversation_id: uuid.UUID) -> Conversation:
-        return await self._run(self._reset, conversation_id)
+        conversation = await self._run(self._reset, conversation_id)
+        await self._changed(conversation_id)
+        return conversation
 
     async def delete(self, conversation_id: uuid.UUID) -> None:
         await self._run(self._delete, conversation_id)

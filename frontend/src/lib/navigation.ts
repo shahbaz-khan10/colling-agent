@@ -13,7 +13,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Dashboard",
     href: "/",
     icon: "home",
-    description: "Overview of the system.",
+    description: "Calls, leads and confirmed sales at a glance.",
   },
   {
     label: "AI Playground",
@@ -58,6 +58,18 @@ export const NAV_ITEMS: NavItem[] = [
     description: "Customer records, contact details and interaction history.",
   },
   {
+    label: "Leads",
+    href: "/leads",
+    icon: "chart",
+    description: "Possible sales, from first contact to the order.",
+  },
+  {
+    label: "Follow-ups",
+    href: "/follow-ups",
+    icon: "clock",
+    description: "Planned contacts with customers, and what is overdue.",
+  },
+  {
     label: "Campaigns",
     href: "/campaigns",
     icon: "megaphone",
@@ -72,20 +84,20 @@ export const NAV_ITEMS: NavItem[] = [
   {
     label: "Call History",
     href: "/call-history",
-    icon: "clock",
+    icon: "phone",
     description: "Recordings, transcripts and outcomes of completed calls.",
   },
   {
     label: "Sales",
     href: "/sales",
     icon: "cart",
-    description: "Orders and sales closed by agents.",
+    description: "Lead results, products and confirmed sales.",
   },
   {
     label: "Analytics",
     href: "/analytics",
     icon: "chart",
-    description: "Performance reports across agents, campaigns and products.",
+    description: "Calls, the performance of the AI agent, and reports.",
   },
   {
     label: "Settings",
@@ -93,10 +105,20 @@ export const NAV_ITEMS: NavItem[] = [
     icon: "settings",
     description: "Organization, team members and integration settings.",
   },
+  {
+    label: "System",
+    href: "/system",
+    icon: "shield",
+    description: "Health of the services, and planned modules.",
+  },
 ];
 
 /** Routes that have their own page (not the generic placeholder). */
-const BUILT_ROUTES = new Set(["/", "/playground", "/speech", "/voice", "/conversation", "/products"]);
+const BUILT_ROUTES = new Set([
+  "/", "/playground", "/speech", "/voice", "/conversation", "/products",
+  "/customers", "/leads", "/follow-ups", "/call-history", "/settings",
+  "/sales", "/analytics", "/system",
+]);
 
 /** Modules that are still placeholders for later phases. */
 export const MODULE_ITEMS = NAV_ITEMS.filter((item) => !BUILT_ROUTES.has(item.href));

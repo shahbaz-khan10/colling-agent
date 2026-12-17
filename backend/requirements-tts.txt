@@ -2,6 +2,7 @@
 #
 #   CPU (~1 GB):  pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 #   NVIDIA GPU:   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+#                 (tested: torch==2.11.0 torchaudio==2.11.0 from .../whl/cu126, driver 560)
 #   then:         pip install -r requirements-tts.txt
 #                 pip install qwen-tts==0.1.1 --no-deps
 #

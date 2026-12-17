@@ -7,12 +7,16 @@ startup with a readable message instead of a stack trace deep in the app.
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.hours import parse_weekly_hours
 
 # backend/app/core/config.py -> repository root is three parents above `app`.
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -192,6 +196,122 @@ class Settings(BaseSettings):
     knowledge_default_currency: str = Field(default="USD", min_length=3, max_length=3)
     knowledge_max_import_mb: float = Field(default=10.0, gt=0, le=200)
     knowledge_max_import_rows: int = Field(default=2000, ge=1, le=100_000)
+
+    # --- Sales intelligence (Phase 7) ----------------------------------------------------
+    sales_enabled: bool = True
+    # JSON with stages, objection guidance and score weights; relative to the repository root.
+    # Empty = the built-in playbook. See config/sales_playbook.example.json.
+    sales_playbook_file: str = ""
+    # After a phone call, let the language model summarise it (when no other call is active).
+    sales_analyze_after_call: bool = True
+
+    # --- Login and CRM (Phase 9) ------------------------------------------------------
+    auth_session_hours: float = Field(default=12, gt=0, le=720)
+    # Which organization (slug) owns phone calls. Empty = the only one that exists.
+    crm_organization: str = Field(default="", max_length=100)
+    # Enter calls in the CRM that were missed (restart, no user yet), and apply the retention rule.
+    crm_background: bool = True
+    # A customer who asked for a person gets a follow-up due after this many hours.
+    crm_follow_up_hours: int = Field(default=24, ge=1, le=720)
+    # Customers without any contact for this long are erased, with their transcripts. 0 = never.
+    crm_retention_days: int = Field(default=0, ge=0, le=36500)
+
+    # --- Telephony (Phase 8) ----------------------------------------------------------
+    # none = no phone calls; the rest of the application is unaffected.
+    telephony_provider: Literal["none", "asterisk", "twilio"] = "none"
+    # Every call endpoint needs this in the X-API-Key header. Without it they stay closed.
+    telephony_api_key: SecretStr | None = None
+    # Our number, shown to the customer (E.164). It must belong to the trunk/account.
+    telephony_caller_id: str = Field(default="", max_length=20)
+    telephony_default_region: str = Field(default="PK", min_length=2, max_length=2)
+    # Countries that may be called: protects against expensive fraud and mistakes.
+    telephony_allowed_countries: str = "PK"
+    # Internal SIP extensions that may be called like a number (softphones, simulated phones).
+    telephony_test_extensions: str = ""
+    # People who take over calls: numbers or SIP extensions; the first is the default.
+    telephony_handoff_targets: str = ""
+    telephony_handoff_timeout_s: int = Field(default=25, ge=5, le=120)
+    telephony_ring_timeout_s: int = Field(default=30, ge=5, le=120)
+    telephony_max_call_minutes: float = Field(default=15, gt=0, le=240)
+    telephony_calls_per_minute: int = Field(default=5, ge=1, le=600)
+    telephony_max_attempts_per_day: int = Field(default=3, ge=1, le=100)  # per number
+    telephony_timezone: str = "Asia/Karachi"
+    # "Mon-Fri 09:00-18:00, Sat 10:00-14:00"; empty = always.
+    telephony_outbound_hours: str = "Mon-Sat 09:00-20:00"
+    telephony_business_hours: str = ""
+    # Spoken first on every call, and cannot be interrupted. Must say it is an AI.
+    telephony_outbound_greeting: str = Field(
+        default="Hello, this is an AI assistant calling from {company}. "
+        "If you don't want these calls, just tell me.",
+        max_length=300,
+    )
+    telephony_inbound_greeting: str = Field(
+        default="Hello, you're speaking with an AI assistant. How can I help you?", max_length=300
+    )
+    telephony_closed_message: str = Field(
+        default="Hello, this is an automated AI assistant. We're closed right now. "
+        "Please call again during our business hours. Goodbye.",
+        max_length=300,
+    )
+    # Said when an answer takes longer than this, so the line is not dead (0 = never).
+    telephony_filler_after_ms: int = Field(default=2000, ge=0, le=20_000)
+    telephony_filler_text: str = Field(default="One moment, please.", max_length=100)
+    telephony_recording_enabled: bool = False
+    telephony_recording_retention_days: int = Field(default=30, ge=1, le=3650)
+
+    asterisk_ari_url: str = "http://127.0.0.1:8088"
+    asterisk_ari_username: str = "sales-agent"
+    asterisk_ari_password: SecretStr | None = None
+    asterisk_ari_app: str = Field(default="sales-agent", pattern=r"^[A-Za-z0-9_-]{1,40}$")
+
+    twilio_account_sid: str = ""
+    twilio_auth_token: SecretStr | None = None
+    # Public https address of this backend, for Twilio's webhooks and audio.
+    telephony_public_url: str = ""
+
+    @field_validator("telephony_api_key")
+    @classmethod
+    def _validate_telephony_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value():
+            return None
+        if len(value.get_secret_value()) < 24:
+            raise ValueError("must be at least 24 characters long")
+        return value
+
+    @field_validator("telephony_outbound_hours", "telephony_business_hours")
+    @classmethod
+    def _validate_hours(cls, value: str) -> str:
+        parse_weekly_hours(value)
+        return value
+
+    @field_validator("telephony_timezone")
+    @classmethod
+    def _validate_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("must be a time zone name such as Asia/Karachi") from None
+        return value
+
+    @field_validator("telephony_outbound_greeting", "telephony_inbound_greeting", "telephony_closed_message")
+    @classmethod
+    def _validate_greeting(cls, value: str) -> str:
+        if not re.search(r"\b(AI|A\.I\.|artificial intelligence)(?!\w)", value):
+            raise ValueError("must tell the caller that they are talking to an AI")
+        return value
+
+    @model_validator(mode="after")
+    def _telephony_credentials(self) -> Settings:
+        if self.telephony_provider == "asterisk" and not (
+            self.asterisk_ari_password and self.asterisk_ari_password.get_secret_value()
+        ):
+            raise ValueError("ASTERISK_ARI_PASSWORD is required when TELEPHONY_PROVIDER=asterisk")
+        if self.telephony_provider == "twilio":
+            if not (self.twilio_account_sid and self.twilio_auth_token and self.twilio_auth_token.get_secret_value()):
+                raise ValueError("TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required when TELEPHONY_PROVIDER=twilio")
+            if not self.telephony_public_url.startswith("https://"):
+                raise ValueError("TELEPHONY_PUBLIC_URL must be a public https:// address when TELEPHONY_PROVIDER=twilio")
+        return self
 
     @field_validator("knowledge_default_currency")
     @classmethod

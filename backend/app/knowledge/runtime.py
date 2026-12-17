@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Request
 
@@ -18,8 +19,11 @@ from app.knowledge.service import KnowledgeService
 class KnowledgeRuntime:
     service: KnowledgeService
     retriever: ProductKnowledgeRetriever
+    preload_task: asyncio.Task[Any] | None = None
 
     async def aclose(self) -> None:
+        if self.preload_task and not self.preload_task.done():
+            self.preload_task.cancel()
         await self.service.embedder.aclose()
 
 
@@ -38,6 +42,9 @@ def build_knowledge_runtime(settings: Settings, embedder: Embedder | None = None
 async def start_knowledge_runtime(app: FastAPI, settings: Settings) -> KnowledgeRuntime:
     runtime = build_knowledge_runtime(settings)
     app.state.knowledge = runtime
+    if settings.ai_preload_model and settings.knowledge_enabled:
+        # Background, like the language model: the first question should not wait for it.
+        runtime.preload_task = asyncio.create_task(runtime.service.embed_texts(["hello"]))
     return runtime
 
 

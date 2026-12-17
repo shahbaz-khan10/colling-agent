@@ -2,7 +2,7 @@
 
 An open-source, self-hosted platform for an AI outbound sales calling agent.
 
-**Current state: Phase 6 (product intelligence and RAG).** The platform has a
+**Current state: Phase 10 (dashboard and analytics). Telephony (Phase 8) is not yet proven on the public phone network.** The platform has a
 FastAPI backend, PostgreSQL with migrations, a Next.js dashboard, a local LLM
 "brain" served by Ollama, local speech-to-text (faster-whisper), local
 text-to-speech (Qwen3-TTS) and a real-time conversation engine. You can talk
@@ -18,7 +18,11 @@ discount or stock level that is not in the catalogue.
 - **AI Playground:** type to the agent.
 
 On a CPU the spoken answer takes about 9-17 s to start (measured below).
-Telephony (SIP), CRM and sales flows come in later phases. See [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
+The agent can also make and receive phone calls through Asterisk (SIP). That is off
+by default and needs a SIP trunk for real numbers: see [docs/TELEPHONY.md](docs/TELEPHONY.md).
+
+The CRM keeps customers, leads, call history and follow-ups, and is updated after every call.
+It needs a sign-in: see [docs/CRM.md](docs/CRM.md). Phase details: [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
 
 ## Contents
 
@@ -28,6 +32,8 @@ Telephony (SIP), CRM and sales flows come in later phases. See [docs/PHASE_STATU
 - [Text-to-speech (Qwen3-TTS)](#text-to-speech-qwen3-tts)
 - [Real-time voice conversation](#real-time-voice-conversation)
 - [Product knowledge (RAG)](#product-knowledge-rag)
+- [Customers, leads and follow-ups (CRM)](#customers-leads-and-follow-ups-crm)
+- [Dashboard and analytics](#dashboard-and-analytics)
 - [Prerequisites](#prerequisites)
 - [Installation](#installation)
 - [Environment configuration](#environment-configuration)
@@ -556,7 +562,7 @@ words) are stored in the `conversation_events` table:
 
 **This is not natural conversational speed.** Speech generation on the CPU
 is the bottleneck. A GPU with free memory for TTS (or a faster TTS engine) is
-needed before telephone use.
+needed before calling real customers.
 
 ## Product knowledge (RAG)
 
@@ -686,6 +692,30 @@ If the embedding model was down, run **Reindex** or `POST /api/v1/knowledge/rein
 | Embedding a product (5 chunks) | 120-390 ms |
 | Retrieval per question (embed + search + read facts) | 41-63 ms |
 | Whole text turn with knowledge (retrieval + Ollama) | 0.6-1.5 s |
+
+## Sales intelligence
+
+Needs, budget, recommendations, objections, lead score, follow-up and analytics:
+[docs/SALES.md](docs/SALES.md).
+
+## Customers, leads and follow-ups (CRM)
+
+Create the first account, then open `/customers`:
+
+```bash
+cd backend
+alembic upgrade head
+python -m app.auth.cli --email you@example.com --name "Your Name" --company "Your Company"
+```
+
+Roles, rules after a call, API, privacy and limits: [docs/CRM.md](docs/CRM.md).
+
+## Dashboard and analytics
+
+`/` shows the key figures, `/sales` leads and confirmed sales, `/analytics` calls, AI performance
+and reports (CSV, Excel). They use the CRM sign-in. After updating, run
+`pip install -r requirements.txt` and `alembic upgrade head`.
+Definitions, API and limits: [docs/ANALYTICS.md](docs/ANALYTICS.md).
 
 ## Prerequisites
 

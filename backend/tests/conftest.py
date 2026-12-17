@@ -19,6 +19,11 @@ os.environ.setdefault("LOG_JSON", "false")
 os.environ["AI_PRELOAD_MODEL"] = "false"
 os.environ["STT_PRELOAD_MODEL"] = "false"
 os.environ["TTS_PRELOAD_MODEL"] = "false"
+os.environ["SALES_ANALYZE_AFTER_CALL"] = "false"  # it would use up scripted model replies
+# Never connect to a real telephone system either.
+os.environ["TELEPHONY_PROVIDER"] = "none"
+# No background work on real customer data; the CRM tests call it themselves.
+os.environ["CRM_BACKGROUND"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

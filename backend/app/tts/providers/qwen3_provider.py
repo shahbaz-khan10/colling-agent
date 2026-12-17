@@ -229,6 +229,10 @@ class Qwen3TTSProvider(TTSProvider):
         device, dtype = self._resolve_device()
         model = Qwen3TTSModel.from_pretrained(str(self.model_path), device_map=device, dtype=dtype)
         speakers = set(model.get_supported_speakers() or [])
+        if device == "cuda":
+            from app.tts.providers.qwen3_fast import install
+
+            install(model)
         # Short warm-up so the first real request does not pay one-time costs.
         wavs, sr = model.generate_custom_voice(text="Hello.", language="english", speaker="aiden")
         if not len(wavs) or not np.isfinite(np.asarray(wavs[0])).all():
