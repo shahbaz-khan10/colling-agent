@@ -13,9 +13,63 @@
 | 9 | CRM and customer management | Complete (2026-12-17), with the limits in [CRM.md](CRM.md) |
 | 10 | Sales dashboard and analytics | Complete (2026-12-17), with the limits in [ANALYTICS.md](ANALYTICS.md) |
 | 11 | Access control and faster speech | Complete (2026-12-17), with the limits below |
+| 12 | Production deployment | **Built and tested on the development PC (2026-12-18). Not deployed: no server, domain or telephony account yet (below)** |
 
 Verified on Windows 10, Docker 29.9.3 / Compose v5.7.0, Python 3.12.10,
 Node 26.13.1, Ollama 0.40.22, NVIDIA RTX 3050 (8 GB). Branch `calling_agent`.
+
+---
+
+## Phase 12 — Production deployment
+
+Guide: [DEPLOYMENT.md](DEPLOYMENT.md). Code changes: [ARCHITECTURE.md](ARCHITECTURE.md), "Production deployment".
+New dependency `prometheus-client`; dev tool `ruff`. New settings `METRICS_ENABLED`, `OLLAMA_API_KEY`. No migration.
+
+**Not done, because nothing to do it on existed:** a deployment to a real server, a real domain
+and Let's Encrypt certificate, real telephone calls, and a GitHub Actions run (nothing was pushed).
+The Definition of Done of Phase 12 is therefore **not met** yet. Everything else was run on this
+PC as a production stack (`docker-compose.prod.yml` + `docker-compose.gpu.yml`, `APP_ENV=production`,
+generated secrets, test domain `sales.local.test` with a self-signed certificate,
+Ollama on the host, RTX 3050), separately from the development stack.
+
+| Kind | Result (2026-12-18) |
+| ---- | ------ |
+| Whole backend suite, real models, empty temporary database | 598 passed (run in two parts: the PC was low on memory) |
+| `ruff check app tests` | passed |
+| `actionlint` (both workflows), `shellcheck` (all scripts) | passed |
+| `deploy.sh v1`: build, pre-deploy backup, start, health | healthy about 1 min after start |
+| `preflight.sh` (launch checklist) | 0 failed; 2 warnings: self-signed certificate, no `ss` on Windows |
+| HTTPS checks | HTTP → 301 HTTPS; HSTS and security headers; `/api/v1/*`, `/metrics`, `/docs` not reachable from outside |
+| Sign-in through the proxy | 200; cookie `HttpOnly; SameSite=Strict; Secure`; catalogue without sign-in 401 |
+| AI answer through HTTPS (`qwen3.5:9b`) | 200 in 3.2 s |
+| Voice WebSocket through the proxy | `ready` with a ticket; the same ticket again refused |
+| Sign-in rate limit | 15 quick wrong sign-ins: 6 × 401, then 429 |
+| STT and TTS in the GPU image | both on `cuda` (int8, bfloat16), TTS streaming on |
+| Broken release (`v2-broken`, backend exits) | detected; v1 started again by itself, healthy 19 s later; site 200 |
+| `rollback.sh` after a good `v2` | back to v1, healthy |
+| Rollback onto a newer schema (simulated unknown revision) | migrations skipped with a warning, exit 0 |
+| `verify-backup.sh` | checksum OK, 18 tables restored into a temporary database, which was then dropped |
+| `restore-db.sh` | a deleted product came back; the replaced database kept as `sales_agent_before_restore_*` |
+| Alerts: production database stopped | `DatabaseDown` and `SiteDown` reached the webhook receiver (about 1.5 and 3 min), then `RESOLVED` after the restart; backend reconnected by itself |
+| Other alerts that fired for real | `LowDisk` (drive C: 93 % full), `APIErrors` (while the database was down), `GPUMemoryFull` pending (8 GB shared with Ollama) |
+| Asterisk in the production stack | backend connected over the internal network; only SIP/RTP published, ARI not |
+| Model download command from the guide | Whisper `tiny` downloaded with the backend image |
+| Real server, domain, Let's Encrypt, GitHub Actions run | **not done** |
+| Public telephone network, authorised test calls | **not done** (Phase 8) |
+
+### Known limitations
+
+- Nothing is deployed. The scripts were run under Git Bash on Windows; they are written for
+  Linux (Ubuntu 24.04) and checked with shellcheck, but not run on Linux yet.
+- One RTX 3050 (8 GB) holds the 9b model, Whisper and Qwen3-TTS with no room left: one call at a
+  time. A 16-24 GB GPU is recommended.
+- The CI image job builds a 12 GB GPU image on a GitHub runner after freeing disk space; it
+  has not run yet and may need a larger runner.
+- The frontend has no linter (Next.js 16 dropped `next lint`); CI runs the typecheck, the build
+  and the Playwright tests instead.
+- Login tickets, the sign-in throttle and nginx rate limits are per process / per server: one
+  backend process only.
+- Backups stay on the server until an off-site copy is set up (the guide shows `rclone`).
 
 ---
 

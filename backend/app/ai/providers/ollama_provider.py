@@ -37,6 +37,15 @@ from app.ai.providers.base import (
 )
 from app.core.logging import get_logger
 
+
+def ollama_headers(api_key: str | None) -> dict[str, str]:
+    """Ollama itself has no sign-in; a gateway in front of a remote one checks this key."""
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
+
+
 logger = get_logger(__name__)
 
 _RETRYABLE_STATUS = {502, 503, 504}
@@ -76,6 +85,7 @@ class OllamaProvider(LLMProvider):
         max_retries: int = 2,
         retry_backoff: float = 0.5,
         transport: httpx.AsyncBaseTransport | None = None,
+        api_key: str | None = None,
     ) -> None:
         self._timeout = timeout
         self._max_retries = max_retries
@@ -84,7 +94,7 @@ class OllamaProvider(LLMProvider):
             base_url=base_url,
             timeout=httpx.Timeout(timeout, connect=connect_timeout),
             transport=transport,
-            headers={"Accept": "application/json"},
+            headers=ollama_headers(api_key),
         )
         self._tags_cache: tuple[float, list[ModelInfo]] | None = None
         self._show_cache: dict[str, tuple[float, ModelInfo]] = {}

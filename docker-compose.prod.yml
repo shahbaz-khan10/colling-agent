@@ -1,0 +1,312 @@
+# Production stack (Phase 12). Not for development: see docker-compose.yml and
+# docker-compose.dev.yml for that. Full guide: docs/DEPLOYMENT.md.
+#
+#   cp .env.production.example .env      # then fill in every value (or scripts/generate_env.py --production)
+#   scripts/deploy.sh <image tag>        # backup, pull, start, health check, automatic rollback
+#
+# Only the reverse proxy (80/443) and, with telephony, Asterisk's SIP/RTP ports are
+# published. The database, backend, Ollama, ARI and monitoring stay on internal networks;
+# Prometheus and Alertmanager listen on 127.0.0.1 only (reach them over SSH).
+#
+# Optional parts are Compose profiles, chosen with COMPOSE_PROFILES in .env:
+#   local-ai   Ollama on this server (leave out when OLLAMA_BASE_URL points to a GPU server)
+#   telephony  Asterisk for a SIP trunk
+# The GPU reservations are in docker-compose.gpu.yml (add it to COMPOSE_FILE).
+
+name: sales-agent
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-restart: &restart
+  restart: always
+  logging: *logging
+
+services:
+  proxy:
+    <<: *restart
+    image: nginx:1.30.9-alpine
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required, e.g. app.example.com}
+      RATE_LIMIT_API: ${RATE_LIMIT_API:-20r/s}
+      RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-10r/m}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/templates:/etc/nginx/templates:ro
+      - ./deploy/nginx/entrypoint/40-certificate-and-reload.sh:/docker-entrypoint.d/40-certificate-and-reload.sh:ro
+      - letsencrypt:/etc/letsencrypt
+      - certbot_www:/var/www/certbot:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: {memory: 256m}
+    networks: [edge]
+
+  certbot:
+    <<: *restart
+    image: certbot/certbot:v5.12.1
+    # Renews certificates that expire within 30 days, twice a day. The first certificate
+    # comes from scripts/init-letsencrypt.sh. nginx reloads every 6 hours.
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    deploy:
+      resources:
+        limits: {memory: 256m}
+    networks: [edge]
+
+  frontend:
+    <<: *restart
+    image: ${IMAGE_REGISTRY:-sales-agent}/frontend:${IMAGE_TAG:-local}
+    build:
+      context: ./frontend
+      target: runner
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+      BACKEND_PUBLIC_URL: https://${DOMAIN}
+      NEXT_PUBLIC_APP_NAME: ${APP_NAME:-AI Sales Calling Agent}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/status').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      resources:
+        limits: {memory: 1g}
+    networks: [edge, internal]
+
+  backend:
+    <<: *restart
+    image: ${IMAGE_REGISTRY:-sales-agent}/backend:${IMAGE_TAG:-local}
+    build:
+      context: ./backend
+      target: production-gpu
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Every setting comes from .env (see .env.production.example); the lines below win.
+    env_file: ${ENV_FILE:-.env}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      FRONTEND_URL: https://${DOMAIN}
+      BACKEND_URL: https://${DOMAIN}
+      CORS_ORIGINS: https://${DOMAIN}
+      TELEPHONY_PUBLIC_URL: ${TELEPHONY_PUBLIC_URL:-https://${DOMAIN}}
+      LOG_JSON: "true"
+      RUN_MIGRATIONS: "true"
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      STT_MODEL_DIR: /models/stt
+      TTS_MODEL_DIR: /models/tts
+      ASTERISK_ARI_URL: http://asterisk:8088
+    volumes:
+      - ${MODELS_DIR:-./models}:/models:ro
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits: {memory: "${BACKEND_MEMORY_LIMIT:-12g}"}
+    networks: [edge, internal, ai, monitoring]
+
+  postgres:
+    <<: *restart
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    command: ["postgres", "-c", "max_connections=100", "-c", "shared_buffers=256MB", "-c", "log_min_duration_statement=2000"]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits: {memory: 2g}
+    networks: [internal]
+
+  backup:
+    <<: *restart
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/backup.sh", "loop"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      POSTGRES_DB: ${POSTGRES_DB}
+      BACKUP_HOUR: ${BACKUP_HOUR:-2}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+    volumes:
+      - ./deploy/backup/backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+      - node_textfile:/textfile
+    deploy:
+      resources:
+        limits: {memory: 512m}
+    networks: [internal]
+
+  ollama:
+    <<: *restart
+    profiles: [local-ai]
+    image: ollama/ollama:0.40.22
+    environment:
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
+      OLLAMA_MAX_LOADED_MODELS: ${OLLAMA_MAX_LOADED_MODELS:-2}
+    # Models are never downloaded on start: `docker compose exec ollama ollama pull <model>`.
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks: [ai]
+
+  asterisk:
+    <<: *restart
+    profiles: [telephony]
+    build: ./telephony/asterisk
+    image: ${IMAGE_REGISTRY:-sales-agent}/asterisk:${IMAGE_TAG:-local}
+    environment:
+      ASTERISK_ARI_USERNAME: ${ASTERISK_ARI_USERNAME:-sales-agent}
+      ASTERISK_ARI_PASSWORD: ${ASTERISK_ARI_PASSWORD:?ASTERISK_ARI_PASSWORD is required with the telephony profile}
+      ASTERISK_ARI_APP: ${ASTERISK_ARI_APP:-sales-agent}
+      ASTERISK_EXTERNAL_ADDRESS: ${ASTERISK_EXTERNAL_ADDRESS:-}  # this server's public IP; preflight.sh checks it
+      ASTERISK_RTP_START: ${ASTERISK_RTP_START:-10000}
+      ASTERISK_RTP_END: ${ASTERISK_RTP_END:-10200}
+      ASTERISK_SOFTPHONE_PASSWORD: ""
+      ASTERISK_TEST_PHONE_HOST: ""
+      SIP_TRUNK_HOST: ${SIP_TRUNK_HOST:-}
+      SIP_TRUNK_PORT: ${SIP_TRUNK_PORT:-5060}
+      SIP_TRUNK_USERNAME: ${SIP_TRUNK_USERNAME:-}
+      SIP_TRUNK_PASSWORD: ${SIP_TRUNK_PASSWORD:-}
+      SIP_TRUNK_REGISTER: ${SIP_TRUNK_REGISTER:-true}
+      SIP_TRUNK_FROM_DOMAIN: ${SIP_TRUNK_FROM_DOMAIN:-}
+      SIP_TRUNK_CALLER_ID_IN: ${SIP_TRUNK_CALLER_ID_IN:-pai}
+      SIP_TRUNK_MATCH: ${SIP_TRUNK_MATCH:-}
+      SIP_TRUNK_CODECS: ${SIP_TRUNK_CODECS:-alaw,ulaw}
+    volumes:
+      - asterisk_recordings:/var/spool/asterisk/recording
+    # SIP and RTP must be reachable by the SIP provider; the firewall lets only its
+    # addresses in (docs/DEPLOYMENT.md). ARI (8088) is never published.
+    ports:
+      - "${SIP_PORT:-5060}:5060/udp"
+      - "${ASTERISK_RTP_START:-10000}-${ASTERISK_RTP_END:-10200}:${ASTERISK_RTP_START:-10000}-${ASTERISK_RTP_END:-10200}/udp"
+    networks: [internal, sip]
+
+  # --- monitoring --------------------------------------------------------------
+  prometheus:
+    <<: *restart
+    image: prom/prometheus:v3.17.0-busybox
+    environment:
+      DOMAIN: ${DOMAIN}
+      BLACKBOX_MODULE: ${BLACKBOX_MODULE:-https_health}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        sed -e "s|\$${DOMAIN}|$${DOMAIN}|g" -e "s|\$${BLACKBOX_MODULE}|$${BLACKBOX_MODULE}|g"
+        /etc/prometheus/prometheus.yml.template > /prometheus/prometheus.yml &&
+        exec /bin/prometheus --config.file=/prometheus/prometheus.yml --storage.tsdb.path=/prometheus
+        --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d} --web.listen-address=:9090
+    volumes:
+      - ./deploy/prometheus/prometheus.yml.template:/etc/prometheus/prometheus.yml.template:ro
+      - ./deploy/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    deploy:
+      resources:
+        limits: {memory: 1g}
+    networks: [monitoring]
+
+  alertmanager:
+    <<: *restart
+    image: prom/alertmanager:v0.35.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
+    volumes:
+      - ./deploy/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./secrets/alert_webhook_url:/etc/alertmanager/secrets/alert_webhook_url:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+    deploy:
+      resources:
+        limits: {memory: 256m}
+    networks: [monitoring]
+
+  node-exporter:
+    <<: *restart
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.rootfs=/host
+      - --collector.textfile.directory=/textfile
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($$|/)
+    pid: host
+    volumes:
+      - /:/host:ro
+      - node_textfile:/textfile:ro
+    deploy:
+      resources:
+        limits: {memory: 128m}
+    networks: [monitoring]
+
+  blackbox:
+    <<: *restart
+    image: prom/blackbox-exporter:v0.30.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes:
+      - ./deploy/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    # The public name points at this server's own published port 443, so the probe
+    # goes through the real proxy and certificate.
+    extra_hosts:
+      - "${DOMAIN}:host-gateway"
+    deploy:
+      resources:
+        limits: {memory: 128m}
+    networks: [monitoring]
+
+volumes:
+  postgres_data:
+  ollama_models:
+  asterisk_recordings:
+  letsencrypt:
+  certbot_www:
+  prometheus_data:
+  alertmanager_data:
+  node_textfile:
+
+networks:
+  edge:       # proxy, frontend, backend
+  internal:   # backend, database, backups, Asterisk
+    internal: true
+  ai:         # backend and Ollama (not internal: `ollama pull` needs the internet; no port is published)
+  sip:        # Asterisk to the SIP provider
+  monitoring: # Prometheus and what it scrapes

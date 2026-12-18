@@ -1,0 +1,55 @@
+# Optional (Phase 12): Ollama on a SEPARATE GPU server, reached by the app server over
+# HTTPS with a key. Ollama has no sign-in of its own, so it is never published directly.
+#
+# On the GPU server, in this folder:
+#   printf 'AI_DOMAIN=ai.example.com\nOLLAMA_API_KEY=%s\n' "$(openssl rand -hex 32)" > .env; chmod 600 .env
+#   docker compose up -d
+#   docker compose exec ollama ollama pull qwen3.5:9b && docker compose exec ollama ollama pull bge-m3
+# On the app server's .env:  OLLAMA_BASE_URL=https://ai.example.com  OLLAMA_API_KEY=<same key>
+# and remove local-ai from COMPOSE_PROFILES. Firewall: 80/443 open (certificate), nothing else.
+
+name: sales-agent-ai
+
+services:
+  ollama:
+    image: ollama/ollama:0.40.22
+    restart: always
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks: [ai]
+
+  gateway:
+    image: caddy:2.11.9-alpine
+    restart: always
+    environment:
+      AI_DOMAIN: ${AI_DOMAIN:?AI_DOMAIN is required}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:?OLLAMA_API_KEY is required (openssl rand -hex 32)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [ollama]
+    networks: [ai]
+
+volumes:
+  ollama_models:
+  caddy_data:
+
+networks:
+  ai:

@@ -27,6 +27,7 @@ def create_provider(settings: Settings) -> LLMProvider:
             timeout=settings.ollama_timeout,
             connect_timeout=settings.ollama_connect_timeout,
             max_retries=settings.ollama_max_retries,
+            api_key=settings.ollama_api_key.get_secret_value() if settings.ollama_api_key else None,
         )
     raise ValueError(f"Unsupported AI_PROVIDER: {settings.ai_provider}")
 

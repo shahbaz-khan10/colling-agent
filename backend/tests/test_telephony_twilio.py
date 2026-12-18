@@ -13,7 +13,6 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
 from app.database.session import get_sessionmaker

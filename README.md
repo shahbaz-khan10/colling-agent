@@ -2,7 +2,7 @@
 
 An open-source, self-hosted platform for an AI outbound sales calling agent.
 
-**Current state: Phase 11 (access control and faster speech). Telephony (Phase 8) is not yet proven on the public phone network.** The platform has a
+**Current state: Phase 12 (production deployment) is built and tested on the development PC, but not yet deployed to a real server, domain or phone network.** The platform has a
 FastAPI backend, PostgreSQL with migrations, a Next.js dashboard, a local LLM
 "brain" served by Ollama, local speech-to-text (faster-whisper), local
 text-to-speech (Qwen3-TTS) and a real-time conversation engine. You can talk
@@ -23,6 +23,9 @@ by default and needs a SIP trunk for real numbers: see [docs/TELEPHONY.md](docs/
 
 The CRM keeps customers, leads, call history and follow-ups, and is updated after every call.
 It needs a sign-in: see [docs/CRM.md](docs/CRM.md). Phase details: [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
+
+For a server with your own domain, HTTPS, monitoring, backups and CI/CD, see
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (`docker-compose.prod.yml`, `scripts/prod/`).
 
 ## Contents
 

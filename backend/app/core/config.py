@@ -53,6 +53,9 @@ class Settings(BaseSettings):
 
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     log_json: bool = True
+    # GET /metrics for Prometheus: counts and timings only, never customer data. The
+    # production proxy does not pass it on; only the monitoring network reaches it.
+    metrics_enabled: bool = True
 
     db_pool_size: int = Field(default=5, ge=1, le=100)
     db_max_overflow: int = Field(default=10, ge=0, le=100)
@@ -69,6 +72,9 @@ class Settings(BaseSettings):
     # How long Ollama keeps the model in memory after a request (Ollama syntax, e.g. "10m", "-1").
     ollama_keep_alive: str = "10m"
     ollama_max_retries: int = Field(default=2, ge=0, le=5)
+    # Ollama has no sign-in of its own. When it runs on another (GPU) server behind the
+    # gateway in deploy/ai-gateway, this key is sent as "Authorization: Bearer <key>".
+    ollama_api_key: SecretStr | None = None
 
     ai_temperature: float = Field(default=0.4, ge=0.0, le=2.0)
     ai_top_p: float = Field(default=0.9, gt=0.0, le=1.0)
@@ -368,8 +374,20 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _reject_placeholder_secrets_in_production(self) -> Settings:
-        if self.app_env == "production" and "change-me" in self.secret_key.get_secret_value():
-            raise ValueError("SECRET_KEY still has the placeholder value from .env.example")
+        if self.app_env != "production":
+            return self
+        secrets_ = {
+            "SECRET_KEY": self.secret_key,
+            "DATABASE_URL": self.database_url,
+            "TELEPHONY_API_KEY": self.telephony_api_key,
+            "ASTERISK_ARI_PASSWORD": self.asterisk_ari_password,
+            "OLLAMA_API_KEY": self.ollama_api_key,
+        }
+        for name, value in secrets_.items():
+            if value is not None and "change-me" in value.get_secret_value():
+                raise ValueError(f"{name} still has the placeholder value from .env.example")
+        if "*" in self.cors_origin_list:
+            raise ValueError("CORS_ORIGINS must list the real origins in production, not *")
         return self
 
     @field_validator("database_url")

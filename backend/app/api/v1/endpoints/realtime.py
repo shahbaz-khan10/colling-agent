@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import Any
 
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import JSONResponse
@@ -32,7 +31,6 @@ from app.realtime.events import read_events
 from app.realtime.runtime import RealtimeRuntime
 from app.realtime.status import component_status
 from app.realtime.schemas import (
-    ComponentStatus,
     ConversationEventRead,
     ConversationEventsResponse,
     RealtimeHealthResponse,
@@ -40,7 +38,6 @@ from app.realtime.schemas import (
     StartMessage,
     TicketRead,
 )
-from app.stt.service import STTService
 from app.tts.service import TTSService
 
 logger = get_logger(__name__)

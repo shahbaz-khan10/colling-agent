@@ -1,0 +1,157 @@
+# Alert rules (Phase 12). Messages name the part that failed, never a customer.
+groups:
+  - name: availability
+    rules:
+      - alert: SiteDown
+        expr: probe_success{job="uptime"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The website does not answer over HTTPS"
+          description: "https://.../healthz failed for 2 minutes (proxy, backend or database)."
+
+      - alert: BackendMetricsMissing
+        expr: up{job="backend"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The backend does not answer inside the server"
+
+      - alert: DatabaseDown
+        expr: sales_agent_component_up{component="database"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "The backend cannot reach PostgreSQL"
+
+      - alert: AIModelUnavailable
+        expr: sales_agent_component_up{component="ai"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Ollama or the configured model is not available"
+          description: "Check `docker compose exec ollama ollama list` (or the remote AI server) and OLLAMA_MODEL."
+
+      - alert: SpeechToTextDown
+        expr: sales_agent_component_up{component="stt"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Speech-to-text is not ready (model missing or failed to load)"
+
+      - alert: TextToSpeechDown
+        expr: sales_agent_component_up{component="tts"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Text-to-speech is not ready: calls cannot speak"
+
+      - alert: TelephonyDisconnected
+        expr: sales_agent_telephony_enabled == 1 and on() sales_agent_component_up{component="telephony"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "The telephony provider (Asterisk or Twilio) is not connected"
+
+      - alert: CertificateExpiresSoon
+        expr: (probe_ssl_earliest_cert_expiry{job="uptime"} - time()) / 86400 < 14
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "The HTTPS certificate expires in less than 14 days: renewal is not working"
+
+  - name: calls-and-api
+    rules:
+      - alert: ManyFailedCalls
+        expr: sales_agent_calls_ended_recent{status="failed"} >= 3
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} calls failed in the last 15 minutes"
+
+      - alert: APIErrors
+        expr: |
+          sum(rate(sales_agent_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(sales_agent_http_requests_total[5m])), 0.001) > 0.05
+          and sum(rate(sales_agent_http_requests_total{status=~"5.."}[5m])) > 0.02
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 5% of API requests fail with a server error"
+
+      - alert: SlowAPI
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(sales_agent_http_request_duration_seconds_bucket{route!~".*/(stream|transcribe|synthesize|chat|import|reindex).*"}[10m]))) > 2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "95% of ordinary API requests take longer than {{ $value | humanize }} s"
+
+  - name: server
+    rules:
+      - alert: HighCPU
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 90
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "CPU above 90% for 15 minutes"
+
+      - alert: LowMemory
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "Less than 10% of the memory is free"
+
+      - alert: LowDisk
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.15
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "Less than 15% disk space left on {{ $labels.mountpoint }}"
+
+      - alert: GPUHot
+        expr: nvidia_smi_temperature_gpu > 85
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "GPU at {{ $value }} °C"
+
+      - alert: GPUMemoryFull
+        expr: nvidia_smi_memory_used_bytes / nvidia_smi_memory_total_bytes > 0.97
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "GPU memory almost full: model answers and speech will slow down or fail"
+
+      - alert: GPUMissing
+        expr: up{job="gpu"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "No GPU metrics (exporter down, or the GPU is not visible to Docker)"
+
+      - alert: MonitoringTargetDown
+        expr: up{job=~"node|prometheus"} == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Monitoring of {{ $labels.job }} stopped"
+
+  - name: backups
+    rules:
+      - alert: BackupMissing
+        expr: time() - sales_agent_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "No successful database backup for more than 26 hours"
+
+      - alert: BackupNeverRan
+        expr: absent(sales_agent_backup_last_success_timestamp_seconds)
+        for: 30h
+        labels: {severity: critical}
+        annotations:
+          summary: "The backup job has never reported a successful backup"

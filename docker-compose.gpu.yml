@@ -1,0 +1,38 @@
+# NVIDIA GPU for the production stack (Phase 12). Add after docker-compose.prod.yml:
+#   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.gpu.yml      (in .env on Linux)
+# Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host.
+
+services:
+  backend:   # faster-whisper and Qwen3-TTS
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  gpu-exporter:
+    image: utkuozdemir/nvidia_gpu_exporter:1.19.0
+    restart: always
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+    deploy:
+      resources:
+        limits: {memory: 128m}
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]
+    networks: [monitoring]

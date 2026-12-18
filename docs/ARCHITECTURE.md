@@ -660,3 +660,21 @@ are generated and decodes the first 12, then every 8. `TTSService.stream` cuts t
 moments on 20 ms boundaries, and `VoiceSession` sends them (`EngineConfig.stream_speech`, set for
 phone calls only). Pieces that arrive too late are logged as `speech_gap`. The browser conversation
 still gets whole sentences. `TTS_STREAMING=false` turns it off.
+
+## Production deployment (Phase 12)
+
+Full guide: [DEPLOYMENT.md](DEPLOYMENT.md). What changed in the code:
+
+- `app/core/metrics.py`: `GET /metrics` (Prometheus). Request counts and timings by route
+  template, and at every scrape the health of the database, Ollama, STT, TTS, VAD and the
+  telephony provider, plus calls that ended in the last 15 minutes by status. No customer data.
+  The production proxy does not pass `/metrics` on. `METRICS_ENABLED=false` removes it.
+- `OLLAMA_API_KEY`: sent as a Bearer token to a remote Ollama behind `deploy/ai-gateway`.
+- `app/database/migrate.py` replaces `alembic upgrade head` at container start: when the
+  database is newer than the code (a rollback), migrations are skipped instead of failing.
+- In production the backend refuses placeholder values in any secret and `CORS_ORIGINS=*`.
+- `backend/Dockerfile` target `production-gpu`: PyTorch CUDA 12.6, Qwen3-TTS and GPU
+  faster-whisper (which uses PyTorch's cuBLAS/cuDNN). Models are mounted, not built in.
+
+Outside the code: `docker-compose.prod.yml` (nginx + Let's Encrypt, backups, Prometheus,
+Alertmanager, exporters), `docker-compose.gpu.yml`, `deploy/`, `scripts/prod/`, `.github/workflows/`.

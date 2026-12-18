@@ -1,0 +1,22 @@
+modules:
+  # Production: a valid, trusted certificate is required.
+  https_health:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      fail_if_not_ssl: true
+      preferred_ip_protocol: ip4
+  # Test machines and the first minutes before Let's Encrypt: a self-signed certificate.
+  # Chosen with BLACKBOX_MODULE=https_health_selfsigned.
+  https_health_selfsigned:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      valid_status_codes: [200]
+      fail_if_not_ssl: true
+      preferred_ip_protocol: ip4
+      tls_config:
+        insecure_skip_verify: true

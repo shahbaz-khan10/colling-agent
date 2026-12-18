@@ -2,6 +2,13 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
+
+# Production (Phase 12): secrets, backups and deploy state stay on the server
+/secrets/*
+!/secrets/README.md
+/backups*/
+/.deploy/
 
 # Python
 __pycache__/

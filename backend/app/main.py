@@ -20,6 +20,7 @@ from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.core.metrics import add_metrics_route
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.database.session import dispose_engine
 from app.schemas.health import HealthResponse
@@ -98,6 +99,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tags=["health"],
         summary="Application and database health (unversioned)",
     )
+    if settings.metrics_enabled:
+        add_metrics_route(app)
     app.include_router(api_router, prefix=settings.api_v1_prefix)
     return app
 

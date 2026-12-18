@@ -1,0 +1,63 @@
+# Production deployment (Phase 12). Never automatic without a person:
+#  - after CI passed on the main branch, this waits for an approval in the `production`
+#    environment (Settings > Environments > production > Required reviewers);
+#  - "Run workflow" deploys or rolls back to any earlier commit id by hand.
+# The server does the work (scripts/prod/deploy.sh): backup, pull, start, health check and
+# automatic rollback. This job then checks the public address from outside.
+#
+# Repository settings needed: variables DEPLOY_HOST, DEPLOY_USER, DEPLOY_PATH, PUBLIC_URL;
+# secrets DEPLOY_SSH_KEY (a key only for deploys) and DEPLOY_KNOWN_HOSTS (ssh-keyscan output).
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [calling_agent]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Commit id to deploy (an earlier one rolls back)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      vars.DEPLOY_HOST != '' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    env:
+      TAG: ${{ github.event.inputs.tag || github.event.workflow_run.head_sha }}
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy on the server
+        run: |
+          [[ "$TAG" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $TAG"; exit 1; }
+          ssh -i ~/.ssh/id_deploy "${{ vars.DEPLOY_USER }}@${{ vars.DEPLOY_HOST }}" \
+            "set -e; cd '${{ vars.DEPLOY_PATH }}'; git fetch --quiet origin; git checkout --quiet '$TAG'; scripts/prod/deploy.sh '$TAG'"
+      - name: Check the public address
+        run: |
+          for _ in $(seq 1 12); do
+            curl -fsS --max-time 10 "${{ vars.PUBLIC_URL }}/healthz" && exit 0
+            sleep 10
+          done
+          echo "The site does not answer from outside" && exit 1

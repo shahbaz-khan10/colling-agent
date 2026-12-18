@@ -7,6 +7,7 @@ from typing import Protocol
 
 import httpx
 
+from app.ai.providers.ollama_provider import ollama_headers
 from app.core.exceptions import AppError
 
 
@@ -34,12 +35,21 @@ def normalize(vector: list[float]) -> list[float]:
 
 class OllamaEmbedder:
     def __init__(
-        self, *, base_url: str, model: str, timeout: float, batch_size: int, keep_alive: str = "10m"
+        self,
+        *,
+        base_url: str,
+        model: str,
+        timeout: float,
+        batch_size: int,
+        keep_alive: str = "10m",
+        api_key: str | None = None,
     ) -> None:
         self.model = model
         self.batch_size = batch_size
         self.keep_alive = keep_alive
-        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout)
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"), timeout=timeout, headers=ollama_headers(api_key)
+        )
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         vectors: list[list[float]] = []

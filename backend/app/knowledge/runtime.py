@@ -34,6 +34,7 @@ def build_knowledge_runtime(settings: Settings, embedder: Embedder | None = None
         timeout=settings.knowledge_embedding_timeout,
         batch_size=settings.knowledge_embedding_batch,
         keep_alive=settings.ollama_keep_alive,
+        api_key=settings.ollama_api_key.get_secret_value() if settings.ollama_api_key else None,
     )
     service = KnowledgeService(settings=settings, embedder=embedder, session_factory=lambda: get_sessionmaker()())
     return KnowledgeRuntime(service=service, retriever=ProductKnowledgeRetriever(service, settings))

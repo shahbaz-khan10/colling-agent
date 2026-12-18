@@ -14,3 +14,17 @@ markers = [
     "tts: needs the qwen-tts package and TTS_MODEL downloaded (slow on CPU; skipped otherwise)",
 ]
 filterwarnings = ["error::DeprecationWarning:app.*"]
+
+# Linting in CI (Phase 12): errors that are bugs, not style. `ruff check app tests`
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B", "ASYNC", "S3", "S5", "PLE"]
+# B008: FastAPI's Depends(...) in defaults is intended. ASYNC109/110/240: deliberate timeouts,
+# polling and small path checks in this code base.
+ignore = ["B008", "ASYNC109", "ASYNC110", "ASYNC240"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S3", "B011"]

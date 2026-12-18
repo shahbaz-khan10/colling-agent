@@ -5,7 +5,8 @@ set -e
 
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   echo "Applying database migrations..."
-  alembic upgrade head
+  # Like `alembic upgrade head`, but a rollback to an earlier image still starts.
+  python -m app.database.migrate
 fi
 
 exec "$@"

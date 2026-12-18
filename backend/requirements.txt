@@ -21,3 +21,5 @@ openpyxl==3.1.5
 phonenumbers==9.0.45
 tzdata==2026.6
 websockets==17.4
+# Monitoring (Phase 12): GET /metrics for Prometheus
+prometheus-client==0.27.0
