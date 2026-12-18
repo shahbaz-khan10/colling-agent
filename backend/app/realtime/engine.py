@@ -33,6 +33,8 @@ import enum
 import re
 import time
 import uuid
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -52,7 +54,7 @@ from app.realtime.endpointing import (
     looks_incomplete,
 )
 from app.realtime.events import EventRecord, EventSink
-from app.realtime.ports import Brain, BrainReply, Speaker, Transcriber
+from app.realtime.ports import Brain, BrainReply, Speaker, Transcriber, SpokenAudio
 from app.realtime.vad import FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE, SpeechDetector, pcm16_to_float
 from app.tts.providers.base import CancellationToken, TTSCancelledError
 
@@ -108,6 +110,7 @@ class EngineConfig:
     error_text: str = "Sorry, I didn't catch that. Could you say it again?"
     ai_error_text: str = "Sorry, I'm having a little trouble right now. Could you say that again?"
     playback_grace_s: float = 3.0
+    stream_speech: bool = False  # the client plays pieces of a sentence without a gap
     max_message_s: float = 120.0  # cap on audio joined into one customer message
 
     @classmethod
@@ -400,10 +403,10 @@ class VoiceSession:
         self._log(
             "ai_interrupted",
             turn.number,
-            data={"sentences_sent": len(turn.sent), "sentences_heard": len(heard), "kind": turn.kind},
+            data={"sentences_sent": sum(1 for s in turn.sent if s.text), "sentences_heard": sum(1 for s in heard if s.text), "kind": turn.kind},
         )
         if turn.kind == "reply" and turn.reply is not None:
-            spoken = " ".join(s.text for s in heard)
+            spoken = " ".join(s.text for s in heard if s.text)
             reply = turn.reply
             task = self._spawn(self._brain.record_interruption(reply.conversation_id, reply.assistant_message_id, spoken))
             self._before_next_reply.append(task)
@@ -531,14 +534,24 @@ class VoiceSession:
             self._emit("text_only", turn=turn.number, text=text, reason="tts_unavailable")
             return self._finish_turn(turn)
         # Fixed prompts stay whole: callers may keep them ready as complete sentences.
-        sentences = speech_parts(text) if turn.kind == "reply" else split_sentences(text) or [text]
+        streaming = self.config.stream_speech
+        cut = turn.kind == "reply" and not streaming
+        sentences = speech_parts(text) if cut else split_sentences(text) or [text]
         tts_started = time.perf_counter()
         for i, sentence in enumerate(sentences):
             if turn.cancel.cancelled:
                 break
             t0 = time.perf_counter()
+            spoken = False  # some of this sentence was sent
             try:
-                audio = await self._speaker.speak(sentence, turn.cancel)
+                async with aclosing(self._speech(sentence, turn)) as pieces:
+                    async for audio in pieces:
+                        if turn.cancel.cancelled or self._current is not turn:
+                            break
+                        if not turn.sent and not await self._start_speaking(turn, tts_started):
+                            break
+                        self._send_audio(turn, "" if spoken else sentence, audio, round((time.perf_counter() - t0) * 1000, 1))
+                        spoken = True
             except TTSCancelledError:
                 break
             except asyncio.CancelledError:
@@ -549,34 +562,46 @@ class VoiceSession:
                 break
             if turn.cancel.cancelled or self._current is not turn:
                 break
-            if i == 0:
-                delay = self.config.response_delay_ms / 1000 - (time.perf_counter() - turn.ended_at)
-                if delay > 0:
-                    await asyncio.sleep(delay)
-                    if turn.cancel.cancelled or self._current is not turn:
-                        break
-                self._set_state(State.AI_SPEAKING)
-                first_ms = round((time.perf_counter() - tts_started) * 1000, 1)
-                response_ms = round((time.perf_counter() - turn.ended_at) * 1000, 1)
-                turn.metrics.update(tts_first_ms=first_ms, response_ms=response_ms)
-                self._log("tts_started", turn.number, duration_ms=first_ms, data={"kind": turn.kind, "response_ms": response_ms})
-            self._send_audio(turn, sentence, audio, round((time.perf_counter() - t0) * 1000, 1))
         turn.synthesis_done = True
         if turn.sent:
             self._log(
                 "tts_completed",
                 turn.number,
                 duration_ms=round((time.perf_counter() - tts_started) * 1000, 1),
-                data={"sentences": len(turn.sent), "of": len(sentences), "audio_s": round(sum(s.duration_s for s in turn.sent), 2)},
+                data={"sentences": sum(1 for s in turn.sent if s.text), "of": len(sentences), "audio_s": round(sum(s.duration_s for s in turn.sent), 2)},
             )
             self._emit_metrics(turn)
             await self._wait_for_playback(turn)
         self._finish_turn(turn)
 
+    async def _speech(self, sentence: str, turn: _Turn) -> AsyncGenerator[SpokenAudio]:
+        if not self.config.stream_speech:
+            yield await self._speaker.speak(sentence, turn.cancel)
+            return
+        async with aclosing(self._speaker.stream(sentence, turn.cancel)) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def _start_speaking(self, turn: _Turn, tts_started: float) -> bool:
+        """The first audio of a turn is ready. False if it is no longer wanted."""
+        delay = self.config.response_delay_ms / 1000 - (time.perf_counter() - turn.ended_at)
+        if delay > 0:
+            await asyncio.sleep(delay)
+            if turn.cancel.cancelled or self._current is not turn:
+                return False
+        self._set_state(State.AI_SPEAKING)
+        first_ms = round((time.perf_counter() - tts_started) * 1000, 1)
+        response_ms = round((time.perf_counter() - turn.ended_at) * 1000, 1)
+        turn.metrics.update(tts_first_ms=first_ms, response_ms=response_ms)
+        self._log("tts_started", turn.number, duration_ms=first_ms, data={"kind": turn.kind, "response_ms": response_ms})
+        return True
+
     def _send_audio(self, turn: _Turn, sentence: str, audio: Any, tts_ms: float) -> None:
         self._seq += 1
         now = time.perf_counter()
         start = max(now, self._expected_end)
+        if not sentence and now > self._expected_end:  # the rest of a sentence came too late
+            self._log("speech_gap", turn.number, duration_ms=round((now - self._expected_end) * 1000, 1))
         self._expected_end = start + audio.duration_s
         turn.sent.append(_Sent(self._seq, sentence, audio.duration_s, start))
         self._emit(

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from app.core.config import Settings
 from app.schemas.system import SystemInfoResponse
 
-CURRENT_PHASE = 6
+CURRENT_PHASE = 11
 
 _STARTED_AT = datetime.now(UTC)
 _STARTED_MONOTONIC = time.monotonic()

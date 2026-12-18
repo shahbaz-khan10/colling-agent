@@ -124,16 +124,16 @@ async def synthesize(body: SynthesizeRequest, tts: TTSServiceDep) -> SynthesizeR
 @router.post(
     "/stream",
     status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    summary="Streaming synthesis (only for providers that really stream)",
-    responses={501: {"description": "The configured provider cannot stream audio"}},
+    summary="Not offered: speech is streamed on phone calls only",
+    responses={501: {"description": "Streaming is not offered over HTTP"}},
 )
 async def stream(body: SynthesizeRequest, tts: TTSServiceDep) -> Response:
     if not tts.provider.controls.streaming:
         raise TTSStreamingNotSupportedError(
-            f"The {tts.provider.name} provider generates complete audio only (the qwen-tts package has no "
-            "streaming output), so streaming is not offered. Use POST /api/v1/tts/synthesize.",
+            f"The {tts.provider.name} provider generates complete audio only here "
+            "(Qwen3-TTS streams on an NVIDIA GPU), so streaming is not offered. Use POST /api/v1/tts/synthesize.",
         )
-    raise TTSStreamingNotSupportedError("Streaming is not implemented for this provider yet.")
+    raise TTSStreamingNotSupportedError("Speech is streamed on phone calls only. Use POST /api/v1/tts/synthesize.")
 
 
 @router.post(

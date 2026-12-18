@@ -17,7 +17,8 @@ import time
 import uuid
 import wave
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,6 +62,14 @@ class PhraseSpeaker:
             while len(self._cache) > self._MAX:
                 self._cache.popitem(last=False)
         return audio
+
+    async def stream(self, text: str, cancel: CancellationToken) -> AsyncGenerator[SpokenAudio]:
+        if text in self._cache or text in self._fixed:
+            yield await self.speak(text, cancel)
+            return
+        async with aclosing(self._speaker.stream(text, cancel)) as pieces:
+            async for piece in pieces:
+                yield piece
 
     def cached(self, text: str) -> SpokenAudio | None:
         return self._cache.get(text)

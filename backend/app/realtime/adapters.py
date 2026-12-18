@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 
 import numpy as np
 
@@ -75,6 +77,13 @@ class TTSSpeaker:
         self._voice = voice
         self._speed = speed
         self.available = available
+
+    async def stream(self, text: str, cancel: CancellationToken) -> AsyncGenerator[SpokenAudio]:
+        request = SynthesisRequest(text=text, voice=self._voice, speed=self._speed, format="wav")
+        started = time.perf_counter()
+        async with aclosing(self._tts.stream(request, cancel=cancel)) as pieces:
+            async for p in pieces:
+                yield SpokenAudio(p.data, p.format, p.sample_rate, p.duration_s, (time.perf_counter() - started) * 1000)
 
     async def speak(self, text: str, cancel: CancellationToken) -> SpokenAudio:
         out = await self._tts.synthesize(

@@ -167,16 +167,16 @@ All settings are described in `.env.example`.
 
 ## Limits
 
-- **Answer time.** With speech on the GPU (RTX 3050, 8 GB) answers started after
-  3.2-4.9 s in live calls; on the CPU it was 11-18 s. "One moment, please." fills the
-  gap. A person answers in under a second, so this is usable but not natural yet. The
-  next step would be to play speech while it is still being generated.
+- **Answer time.** With streamed speech on the GPU (RTX 3050, 8 GB) answers started
+  1.4-2.1 s after the end of the question was detected (three replies in simulated calls;
+  2.3-3.6 s with `TTS_STREAMING=false`). On the CPU it was 11-18 s. "One moment, please."
+  fills longer waits. A person answers in under a second, so this is not natural yet.
 - **GPU memory is nearly full** with Ollama, Whisper and the speech model together
   (about 7.8 of 8 GB). Other programs that use the GPU can slow calls down.
 - Run one backend process. Active calls live in its memory and end when it restarts.
 - The colleague gets the call without a spoken summary. The transcript is in the API.
 - Voicemail is not detected: the agent would talk to the machine.
-- No calling screen in the dashboard, because the dashboard has no login.
+- No calling screen in the dashboard yet.
 - A call is linked to its lead after the first useful words ([SALES.md](SALES.md)).
-- The backend was run on the host. Its Docker image was not rebuilt or tested with
-  telephony.
+- Calls need the backend on the host: its Docker image has no speech model. In Docker it
+  connects to Asterisk, but telephony health answers `503` and no calls are taken.

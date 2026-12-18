@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 
 import { backendInternalUrl } from "@/lib/config";
+import { foreign, isForeign, sessionHeader } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
   }
 
   const target = `${backendInternalUrl()}/api/v1/ai/${path}${req.nextUrl.search}`;
-  const headers: Record<string, string> = { Accept: req.headers.get("accept") ?? "application/json" };
+  if (isForeign(req)) return foreign();
+  const headers: Record<string, string> = { Accept: req.headers.get("accept") ?? "application/json", ...sessionHeader(req) };
   const init: RequestInit = { method: req.method, headers, cache: "no-store", signal: req.signal };
   if (req.method !== "GET" && req.method !== "DELETE") {
     headers["Content-Type"] = "application/json";

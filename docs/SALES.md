@@ -72,5 +72,5 @@ number, or per conversation when there is no number.
 - The feature check compares words. It can miss a false claim phrased in other words
   (seen: "also stay in your ears" about a product without ear hooks).
 - Currencies are not converted.
-- There is no leads page in the dashboard, because the dashboard has no login.
+- Leads are shown on the CRM pages of the dashboard, after signing in: see [CRM.md](CRM.md).
 - Leads hold personal data. There is no automatic deletion; use DELETE.

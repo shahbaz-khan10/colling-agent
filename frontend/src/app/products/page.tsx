@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { SignedIn } from "@/components/crm/SignedIn";
 import { PageHeader } from "@/components/PageHeader";
 import { ProductsManager } from "@/components/products/ProductsManager";
 
@@ -12,7 +13,9 @@ export default function ProductsPage() {
         title="Products"
         description="The product catalogue the agent answers from. Prices, offers and stock are read from here at answer time; descriptions, FAQs and documents are searched."
       />
-      <ProductsManager />
+      <SignedIn>
+        <ProductsManager />
+      </SignedIn>
     </>
   );
 }

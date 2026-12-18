@@ -132,7 +132,7 @@ function SignInForm({ onDone }: { onDone: (user: User) => void }) {
   return (
     <Card title="Sign in" className="mx-auto max-w-sm">
       <form onSubmit={submit} className="space-y-4">
-        <p className="text-sm text-slate-600">Customer data is only shown to signed-in users.</p>
+        <p className="text-sm text-slate-600">Please sign in to use this page.</p>
         <Field label="E-mail address">
           <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className={input} />
         </Field>

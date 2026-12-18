@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from typing import Any
 
 import anyio
+import numpy as np
 
 from app.ai.safety import split_sentences, to_plain_speech
 from app.core.config import Settings
@@ -30,6 +33,7 @@ from app.tts.providers.base import (
 logger = get_logger("app.tts")
 
 _BUSY_TIMEOUT_S = 120.0
+_SILENT = 0.01  # peak level below which a piece of speech holds no speech
 
 
 class InvalidTextError(AppError):
@@ -185,8 +189,6 @@ class TTSService:
         out_rate: int | None,
         cancel: CancellationToken | None,
     ) -> SynthesisOutcome:
-        import numpy as np
-
         options = SynthesisOptions(
             voice=voice, language=language, cancel_event=cancel.thread_event if cancel else None
         )
@@ -268,6 +270,100 @@ class TTSService:
             },
         )
         return outcome
+
+    def can_stream(self, req: SynthesisRequest) -> bool:
+        """Pieces must play as they are: no tempo change, native rate."""
+        speed, _, rate = self._settings_for(req)
+        return self.settings.tts_streaming and self.provider.controls.streaming and speed == 1.0 and rate is None
+
+    async def stream(self, req: SynthesisRequest, *, cancel: CancellationToken) -> AsyncGenerator[EncodedAudio]:
+        """Speech in pieces, the first long before the last word is ready. One piece when the
+        provider or the settings do not allow that. Close the iterator when you stop early."""
+        await self.provider.ensure_ready()
+        if not self.can_stream(req):
+            yield (await self.synthesize(req, cancel=cancel)).audio
+            return
+        text = self.prepare_text(req.text)
+        voice, language = self.resolve_voice(req.voice, req.language)
+        _, fmt, _ = self._settings_for(req)
+        try:
+            await asyncio.wait_for(self._semaphore.acquire(), timeout=_BUSY_TIMEOUT_S)
+        except TimeoutError:
+            raise TTSBusyError("The speech generator is busy. Try again shortly.") from None
+        started = time.perf_counter()
+        loop = asyncio.get_running_loop()
+        pieces: asyncio.Queue[tuple[Any, int, bool] | None] = asyncio.Queue()
+        closed = False
+
+        def on_audio(samples: Any, rate: int, final: bool) -> None:
+            if closed:
+                raise TTSCancelledError("Nobody is listening any more.")
+            loop.call_soon_threadsafe(pieces.put_nowait, (samples, rate, final))
+
+        async def generate() -> None:
+            options = SynthesisOptions(voice, language, cancel_event=cancel.thread_event, on_audio=on_audio)
+            try:
+                await anyio.to_thread.run_sync(self.provider.synthesize_sync, text, options)
+            finally:
+                self._semaphore.release()
+                pieces.put_nowait(None)
+
+        # Its own task: the model must be free again before the next text, even if we are left early.
+        task = asyncio.create_task(generate())
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        seconds, first_ms = 0.0, None
+        try:
+            rest = np.zeros(0, dtype=np.float32)
+            while True:
+                left = started + self.settings.tts_timeout_seconds - time.perf_counter()
+                try:
+                    item = await asyncio.wait_for(pieces.get(), timeout=max(0.01, left))
+                except TimeoutError:
+                    raise TTSTimeoutError(
+                        f"Speech generation took longer than {self.settings.tts_timeout_seconds:g} s."
+                    ) from None
+                if item is None:
+                    break
+                samples, rate, final = item
+                samples = np.concatenate([rest, np.asarray(samples, dtype=np.float32).reshape(-1)])
+                if not np.isfinite(samples).all():
+                    raise TTSSynthesisError("The model produced no usable audio for this text.")
+                cut = samples.size if final else audio_ops.quiet_cut(samples, rate)
+                if not final and first_ms is None and np.abs(samples[:cut]).max(initial=0) < _SILENT:
+                    rest = samples  # nothing to hear yet
+                    continue
+                piece, rest = samples[:cut], samples[cut:]
+                if final and first_ms is not None and np.abs(piece).max(initial=0) < _SILENT:
+                    continue  # only the silence after the last word
+                if piece.size:
+                    piece = audio_ops.trim_and_fade(piece, rate, start=first_ms is None, end=final)
+                    if not final:  # the start was trimmed: whole 20 ms frames again
+                        odd = piece.size % (rate // 50)
+                        piece, rest = piece[: piece.size - odd], np.concatenate([piece[piece.size - odd :], rest])
+                if not piece.size:
+                    continue
+                encoded = audio_ops.encode(piece, rate, fmt)
+                if first_ms is None:
+                    first_ms = round((time.perf_counter() - started) * 1000, 1)
+                seconds += encoded.duration_s
+                yield encoded
+            try:
+                await task
+            except TTSError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("TTS synthesis failed")
+                raise TTSSynthesisError(f"Speech generation failed ({type(exc).__name__}).") from None
+            if first_ms is None:
+                raise TTSSynthesisError("The model produced no usable audio for this text.")
+        finally:
+            closed = True
+        took = round((time.perf_counter() - started) * 1000, 1)
+        logger.info(
+            "tts stream",
+            extra={"voice": voice.id, "chars": len(text), "audio_s": round(seconds, 3), "first_ms": first_ms,
+                   "processing_ms": took, "real_time_factor": round(took / 1000 / seconds, 3) if seconds else None},
+        )
 
     async def status(self) -> TTSModelStatus:
         return await self.provider.status()

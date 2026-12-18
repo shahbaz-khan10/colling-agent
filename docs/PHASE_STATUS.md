@@ -7,14 +7,54 @@
 | 3 | Speech-to-text (STT) engine | Complete (2026-12-15) |
 | 4 | Human-like text-to-speech (TTS) engine | Complete (2026-12-15), with the voice and speed limits below |
 | 5 | Real-time human-like conversation engine | Complete (2026-12-15); response time on CPU is far from natural (below) |
-| 6 | Product intelligence & RAG | **Complete (2026-12-15); Docker image not rebuilt yet (below)** |
+| 6 | Product intelligence & RAG | Complete (2026-12-15); Docker image rebuilt in Phase 11 |
 | 7 | Sales intelligence | Complete (2026-12-17), API only, with the limits in [SALES.md](SALES.md) |
 | 8 | Telephony (SIP) | **Built; works between local SIP phones. Not complete: no call over the public phone network yet (below)** |
 | 9 | CRM and customer management | Complete (2026-12-17), with the limits in [CRM.md](CRM.md) |
 | 10 | Sales dashboard and analytics | Complete (2026-12-17), with the limits in [ANALYTICS.md](ANALYTICS.md) |
+| 11 | Access control and faster speech | Complete (2026-12-17), with the limits below |
 
 Verified on Windows 10, Docker 29.9.3 / Compose v5.7.0, Python 3.12.10,
 Node 26.13.1, Ollama 0.40.22, NVIDIA RTX 3050 (8 GB). Branch `calling_agent`.
+
+---
+
+## Phase 11 — Access control and faster speech
+
+Design: [ARCHITECTURE.md](ARCHITECTURE.md), "Access control and streamed speech". No migration and
+no new dependency. New setting: `TTS_STREAMING`.
+
+- The AI, speech, voice, product and knowledge endpoints and pages need a sign-in or the API key.
+  Only owners and admins change the catalogue. The voice WebSocket needs a one-time ticket.
+- On phone calls with an NVIDIA GPU, a sentence is played while the rest is being generated.
+
+| Kind | Result (2026-12-17) |
+| ---- | ------ |
+| Whole backend suite with the real models, empty temporary database (2026-12-18) | 588 passed, 1 failed (below) |
+| Playwright, desktop and mobile, mocked backend | 96 passed |
+| Simulated phone, real SIP, Whisper, Ollama and Qwen3-TTS, streaming on | `conversation`, `inbound_hangup`, `handoff`, `inbound` passed |
+| The same with `TTS_STREAMING=false` | `conversation`, `inbound_hangup` passed |
+| Docker images rebuilt, stack started | backend and frontend healthy; catalogue without a login: 401 |
+| Public telephone network | not tested (Phase 8) |
+
+Measured in those calls (RTX 3050), three generated replies each:
+
+| | Streaming on | Streaming off |
+| - | - | - |
+| First sound of a sentence ready | 0.69-0.75 s | 1.67-2.58 s |
+| Answer starts after the end of the question was detected | 1.4-2.1 s | 2.3-3.6 s |
+
+### Known limitations
+
+- No `speech_gap` was logged, but only five sentences were streamed. Speech is generated just
+  faster than it is spoken (0.80-0.96 s per second), so a busy GPU can cause gaps.
+- The browser conversation and the HTTP API still get whole sentences.
+- The Docker image has no speech model: phone calls need the backend on the host.
+- Tickets are kept in memory: one backend process only.
+- Run the suite on an empty database. Products named like the test products make three
+  knowledge tests fail.
+- `test_sales_integration.py::test_low_budget_then_purchase` still depends on the model's
+  wording (as in Phase 10): it failed in the suite run, then passed 2 of 3 runs alone.
 
 ---
 

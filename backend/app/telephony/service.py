@@ -14,7 +14,7 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -436,7 +436,7 @@ class CallService:
             )
             speaker = self._speaker(call.voice)
             voice = VoiceSession(
-                config=engine.realtime.engine_config,
+                config=replace(engine.realtime.engine_config, stream_speech=True),
                 detector=engine.realtime.detector_factory(),
                 transcriber=STTTranscriber(engine.stt),
                 brain=brain,

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 from fastapi import FastAPI
 
+from app.auth.access import Tickets
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.realtime.engine import EngineConfig, VoiceSession
@@ -25,6 +26,7 @@ class RealtimeRuntime:
     detector_factory: Callable[[], SpeechDetector] | None
     vad_name: str
     vad_error: str | None = None
+    tickets: Tickets = field(default_factory=Tickets)
     sessions: dict[uuid.UUID, VoiceSession] = field(default_factory=dict)
 
     @property

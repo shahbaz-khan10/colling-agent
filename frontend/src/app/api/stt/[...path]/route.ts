@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 
 import { backendInternalUrl } from "@/lib/config";
+import { foreign, isForeign, sessionHeader } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,8 @@ async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }
     return Response.json({ error: { code: "not_found", message: "Unknown speech endpoint" } }, { status: 404 });
   }
 
-  const headers: Record<string, string> = { Accept: "application/json" };
+  if (isForeign(req)) return foreign();
+  const headers: Record<string, string> = { Accept: "application/json", ...sessionHeader(req) };
   const init: RequestInit & { duplex?: "half" } = { method: req.method, headers, cache: "no-store", signal: req.signal };
   if (req.method === "POST") {
     const type = req.headers.get("content-type");

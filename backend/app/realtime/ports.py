@@ -6,7 +6,7 @@ them with the Phase 2-4 services, and tests use fakes."""
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -66,3 +66,8 @@ class Speaker(Protocol):
     available: bool
 
     async def speak(self, text: str, cancel: CancellationToken) -> SpokenAudio: ...
+
+    def stream(self, text: str, cancel: CancellationToken) -> AsyncGenerator[SpokenAudio]:
+        """The same speech in pieces that follow each other without a pause.
+        Only used when the engine is configured with `stream_speech`."""
+        ...

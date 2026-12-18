@@ -45,7 +45,8 @@ class EncodedAudio:
     duration_s: float
 
 
-def trim_and_fade(samples: Any, sample_rate: int) -> Any:
+def trim_and_fade(samples: Any, sample_rate: int, *, start: bool = True, end: bool = True) -> Any:
+    """Without silence around the speech. `start` / `end`: for a piece of speech that goes on."""
     import numpy as np
 
     x = np.asarray(samples, dtype=np.float32).reshape(-1)
@@ -55,13 +56,31 @@ def trim_and_fade(samples: Any, sample_rate: int) -> Any:
     loud = np.flatnonzero(np.abs(x) > threshold)
     if loud.size:
         pad = int(0.05 * sample_rate)  # keep 50 ms around speech
-        x = x[max(0, loud[0] - pad) : min(x.size, loud[-1] + pad)]
+        x = x[max(0, loud[0] - pad) if start else 0 : min(x.size, loud[-1] + pad) if end else x.size]
     n = min(int(_FADE_S * sample_rate), x.size // 2)
     if n > 0:
         ramp = np.linspace(0.0, 1.0, n, dtype=np.float32)
-        x[:n] *= ramp
-        x[-n:] *= ramp[::-1]
+        x = x.copy()
+        if start:
+            x[:n] *= ramp
+        if end:
+            x[-n:] *= ramp[::-1]
     return x
+
+
+def quiet_cut(samples: Any, sample_rate: int, *, window_s: float = 0.3) -> int:
+    """Where to cut speech that goes on: at the quietest moment near the end, so that the
+    join cannot be heard, after a whole number of 20 ms frames (the unit of phone calls)."""
+    import numpy as np
+
+    frame = sample_rate // 50
+    n = samples.size // frame
+    first = max(1, n - int(window_s * 50))
+    if n <= first:
+        return int(n * frame)
+    edge = frame // 4
+    levels = [float(np.abs(samples[i * frame - edge : i * frame + edge]).max()) for i in range(first, n + 1)]
+    return int((first + int(np.argmin(levels))) * frame)
 
 
 def silence(seconds: float, sample_rate: int) -> Any:

@@ -6,6 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Response, status
 
+from app.auth.access import Editor
 from app.knowledge.runtime import KnowledgeServiceDep
 from app.knowledge.schemas import (
     DocumentList,
@@ -26,6 +27,7 @@ async def search(body: SearchRequest, service: KnowledgeServiceDep) -> SearchRes
 
 @router.post(
     "/reindex",
+    dependencies=[Editor],
     response_model=ReindexResult,
     summary="Rebuild changed chunks and embed pending ones",
     responses={404: {"description": "Product not found"}},
@@ -50,6 +52,7 @@ async def list_documents(service: KnowledgeServiceDep, product_id: uuid.UUID | N
 
 @router.delete(
     "/documents/{document_id}",
+    dependencies=[Editor],
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a document and its chunks",
     responses={404: {"description": "Document not found"}},

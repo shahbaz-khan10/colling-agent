@@ -13,10 +13,15 @@ class StartMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["start"]
+    ticket: str | None = Field(default=None, max_length=100, description="From POST /realtime/ticket; valid once, for a minute.")
     conversation_id: uuid.UUID | None = Field(default=None, description="Continue an existing conversation's memory.")
     voice: str | None = Field(default=None, max_length=40)
     speed: float | None = Field(default=None, ge=0.8, le=1.25)
     sample_rate: Literal[16000] = 16000
+
+
+class TicketRead(BaseModel):
+    ticket: str
 
 
 class ComponentStatus(BaseModel):

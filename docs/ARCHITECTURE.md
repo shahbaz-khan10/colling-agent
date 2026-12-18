@@ -274,8 +274,8 @@ and returns the text even when speech fails.
 - `AudioFrame` (PCM s16le + the sentence it speaks + sequence number) and
   `SpeechStream` (async iterator with `cancel()`) define live playback.
   `open_stream()` raises `TTSStreamingNotSupportedError` today.
-- `VoiceControls.streaming` lets the API refuse streaming honestly
-  (`/tts/stream` → 501) until a provider supports it.
+- `VoiceControls.streaming` is true when the provider can stream (Qwen3-TTS on a GPU, Phase 11).
+  Only phone calls use it; `/tts/stream` answers 501.
 - Phase 2 `chat_stream()` already yields one checked sentence at a time,
   which fits sentence-level synthesis.
 
@@ -645,3 +645,18 @@ Details: [CRM.md](CRM.md).
 zone), `service.py` (SQL aggregates, limited by `crm.service.visible`), `reports.py` (rows, CSV,
 Excel). The frontend draws its charts as SVG without a chart library
 (`components/analytics/charts.tsx`). Details: [ANALYTICS.md](ANALYTICS.md).
+
+## Access control and streamed speech (Phase 11)
+
+**Access.** `app/auth/access.py` guards the AI, STT, TTS, realtime, product and knowledge routers.
+`Access` accepts a signed-in user or the `X-API-Key` of the call endpoints; `Editor` (catalogue
+changes, reindex) refuses sales representatives. `/health` stays open for monitoring. A browser
+cannot send a header with a WebSocket, so the page first gets a ticket (`POST /realtime/ticket`),
+valid once and for 60 s. Tickets live in the memory of the one backend process. The Next.js proxies
+add the session token from the httpOnly cookie and refuse requests from other websites.
+
+**Streamed speech.** On a GPU `qwen3_provider._Pieces` reads the model's 80 ms frames while they
+are generated and decodes the first 12, then every 8. `TTSService.stream` cuts the pieces at quiet
+moments on 20 ms boundaries, and `VoiceSession` sends them (`EngineConfig.stream_speech`, set for
+phone calls only). Pieces that arrive too late are logged as `speech_gap`. The browser conversation
+still gets whole sentences. `TTS_STREAMING=false` turns it off.

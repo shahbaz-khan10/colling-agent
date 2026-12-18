@@ -1,7 +1,8 @@
 """Real-time voice conversation over WebSocket (Phase 5).
 
 Protocol (one WebSocket per conversation):
-- client → server, first message: JSON {"type": "start", "conversation_id"?, "voice"?, "speed"?}
+- client → server, first message: JSON {"type": "start", "ticket", "conversation_id"?, "voice"?, "speed"?};
+  the ticket comes from POST /realtime/ticket, which needs a login
 - client → server, audio: binary frames of 16-bit little-endian mono PCM at 16 kHz
 - client → server, JSON: {"type": "playback", "event": "started"|"ended"|"error", "seq": n},
   {"type": "stop"}, {"type": "ping"}
@@ -37,6 +38,7 @@ from app.realtime.schemas import (
     RealtimeHealthResponse,
     RealtimeSettingsRead,
     StartMessage,
+    TicketRead,
 )
 from app.stt.service import STTService
 from app.tts.service import TTSService
@@ -103,6 +105,12 @@ async def list_events(
     return ConversationEventsResponse(items=[ConversationEventRead.model_validate(r) for r in rows])
 
 
+@router.post("/ticket", response_model=TicketRead, summary="Permission to open one voice WebSocket")
+async def ticket(request: Request) -> TicketRead:
+    rt: RealtimeRuntime = request.app.state.realtime
+    return TicketRead(ticket=rt.tickets.issue())
+
+
 async def _reject(ws: WebSocket, code: str, message: str, close_code: int = _CLOSE_POLICY) -> None:
     await ws.send_json({"type": "error", "code": code, "message": message, "recoverable": False})
     await ws.close(code=close_code)
@@ -133,6 +141,10 @@ async def voice_conversation(ws: WebSocket) -> None:
         await _reject(ws, "invalid_start", f"Invalid start message: {str(exc)[:300]}")
         return
     except WebSocketDisconnect:
+        return
+
+    if not rt.tickets.use(start.ticket):
+        await _reject(ws, "not_signed_in", "Please sign in and start again.")
         return
 
     parts = await component_status(app)

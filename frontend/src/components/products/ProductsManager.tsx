@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Card } from "@/components/Card";
+import { useSession } from "@/components/crm/SignedIn";
 import { Icon } from "@/components/Icon";
 import { ImportCard, SearchCard } from "@/components/products/KnowledgePanels";
 import { ProductForm } from "@/components/products/ProductForm";
@@ -44,7 +45,7 @@ function HealthCard({
 }: {
   health: KnowledgeHealth | null;
   failed: boolean;
-  onReindex: () => void;
+  onReindex?: () => void;
   reindexing: boolean;
 }) {
   return (
@@ -77,7 +78,7 @@ function HealthCard({
           )}
         </>
       )}
-      <button
+      {onReindex && <button
         type="button"
         onClick={onReindex}
         disabled={reindexing || !health?.embedding_reachable}
@@ -85,12 +86,14 @@ function HealthCard({
       >
         <Icon name="refresh" className={`h-3.5 w-3.5 ${reindexing ? "animate-spin" : ""}`} />
         Reindex
-      </button>
+      </button>}
     </div>
   );
 }
 
 export function ProductsManager() {
+  // Only an owner or admin may change what the agent tells customers; the backend checks it too.
+  const { isAdmin } = useSession();
   const [products, setProducts] = useState<Product[] | null>(null);
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
   const [health, setHealth] = useState<KnowledgeHealth | null>(null);
@@ -155,21 +158,21 @@ export function ProductsManager() {
 
   return (
     <div className="space-y-6">
-      <HealthCard health={health} failed={healthFailed} onReindex={reindex} reindexing={reindexing} />
+      <HealthCard health={health} failed={healthFailed} onReindex={isAdmin ? reindex : undefined} reindexing={reindexing} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
         <Card
           title={
             <span className="flex items-center justify-between gap-3">
               <span>Catalogue</span>
-              <button
+              {isAdmin && <button
                 type="button"
                 onClick={() => setEditing("new")}
                 className="inline-flex items-center gap-1 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-500"
               >
                 <Icon name="plus" className="h-3.5 w-3.5" />
                 Add product
-              </button>
+              </button>}
             </span>
           }
         >
@@ -237,6 +240,7 @@ export function ProductsManager() {
                         )}
                       </td>
                       <td className="whitespace-nowrap py-2 text-right">
+                        {isAdmin && <>
                         <button
                           type="button"
                           onClick={() => setEditing(p)}
@@ -252,6 +256,7 @@ export function ProductsManager() {
                         >
                           <Icon name="trash" className="h-4 w-4" />
                         </button>
+                        </>}
                       </td>
                     </tr>
                   ))}
@@ -263,7 +268,7 @@ export function ProductsManager() {
         </Card>
 
         <div className="space-y-6">
-          <ImportCard products={products ?? []} documents={documents} onImported={refresh} />
+          {isAdmin && <ImportCard products={products ?? []} documents={documents} onImported={refresh} />}
           <SearchCard disabled={!products?.length && !documents.length} />
         </div>
       </div>

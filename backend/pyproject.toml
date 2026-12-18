@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
+    "access: uses the real sign-in checks of the model, catalogue and voice endpoints",
     "db: needs a reachable PostgreSQL database with migrations applied",
     "ollama: needs a running Ollama with OLLAMA_MODEL (and, for knowledge tests, KNOWLEDGE_EMBEDDING_MODEL) installed (skipped otherwise)",
     "stt: needs the STT_MODEL speech model downloaded (skipped otherwise)",

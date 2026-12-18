@@ -7,10 +7,10 @@ export async function getRealtimeHealth(): Promise<RealtimeHealth> {
   return body as RealtimeHealth;
 }
 
-async function websocketUrl(): Promise<string> {
+async function connection(): Promise<{ websocket_url: string; ticket: string }> {
   const res = await fetch("/api/realtime/config", { cache: "no-store" });
-  if (!res.ok) throw new Error("Could not get the voice connection address.");
-  return ((await res.json()) as { websocket_url: string }).websocket_url;
+  if (!res.ok) throw new Error(res.status === 401 ? "Please sign in again." : "Could not get the voice connection address.");
+  return (await res.json()) as { websocket_url: string; ticket: string };
 }
 
 export type ConnectionStatus = "idle" | "connecting" | "live" | "ended" | "error";
@@ -69,8 +69,9 @@ export class VoiceClient {
     source.connect(this.node).connect(mute).connect(this.ctx.destination);
 
     let url: string;
+    let ticket: string;
     try {
-      url = await websocketUrl();
+      ({ websocket_url: url, ticket } = await connection());
     } catch (err) {
       this.cleanup();
       this.cb.onStatus("error", (err as Error).message);
@@ -80,7 +81,7 @@ export class VoiceClient {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: "start", voice: options.voice || undefined, conversation_id: options.conversationId || undefined }));
+      ws.send(JSON.stringify({ type: "start", ticket, voice: options.voice || undefined, conversation_id: options.conversationId || undefined }));
     };
     ws.onmessage = (e) => {
       if (typeof e.data !== "string") return;

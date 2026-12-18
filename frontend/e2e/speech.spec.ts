@@ -1,5 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import { signedIn } from "./signedIn";
+
 /**
  * Speech-to-Text page: loading, success and error states with a mocked
  * backend. These check the UI, not transcription accuracy.
@@ -33,6 +35,7 @@ const TRANSCRIPT = {
 const WAV = { name: "clip.wav", mimeType: "audio/wav", buffer: Buffer.from("RIFF0000WAVEfmt ") };
 
 async function mockBackend(page: Page, opts: { health?: object; transcribe?: (route: Route) => Promise<void> } = {}) {
+  await signedIn(page);
   await page.route("**/api/stt/health", (r) =>
     r.fulfill({ status: (opts.health as { ready?: boolean })?.ready === false ? 503 : 200, json: opts.health ?? HEALTH_OK }),
   );

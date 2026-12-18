@@ -16,16 +16,17 @@ from app.api.v1.endpoints import (
     telephony,
     tts,
 )
+from app.auth.access import Access
 
 api_router = APIRouter()
 api_router.include_router(health.router)
 api_router.include_router(system.router)
-api_router.include_router(ai.router)
-api_router.include_router(stt.router)
-api_router.include_router(tts.router)
-api_router.include_router(realtime.router)
-api_router.include_router(products.router)
-api_router.include_router(knowledge.router)
+api_router.include_router(ai.router, dependencies=[Access])
+api_router.include_router(stt.router, dependencies=[Access])
+api_router.include_router(tts.router, dependencies=[Access])
+api_router.include_router(realtime.router, dependencies=[Access])
+api_router.include_router(products.router, dependencies=[Access])
+api_router.include_router(knowledge.router, dependencies=[Access])
 api_router.include_router(calls.webhooks)
 api_router.include_router(calls.secured)
 api_router.include_router(telephony.router)

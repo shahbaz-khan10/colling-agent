@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request, Response, status
 from starlette.datastructures import UploadFile
 
+from app.auth.access import Editor
 from app.api.deps import SettingsDep
 from app.core.exceptions import AppError
 from app.knowledge.importers import SUPPORTED_EXTENSIONS
@@ -33,7 +34,7 @@ class ImportTooLargeError(AppError):
     code = "file_too_large"
 
 
-@router.post("", response_model=ProductRead, status_code=status.HTTP_201_CREATED, summary="Add a product", responses=_ERRORS)
+@router.post("", response_model=ProductRead, dependencies=[Editor], status_code=status.HTTP_201_CREATED, summary="Add a product", responses=_ERRORS)
 async def create_product(body: ProductCreate, service: KnowledgeServiceDep) -> ProductRead:
     return await service.create_product(body)
 
@@ -78,6 +79,7 @@ _IMPORT_SCHEMA = {
 
 @router.post(
     "/import",
+    dependencies=[Editor],
     response_model=ImportResult,
     summary="Import products (JSON, CSV) or a product document (PDF, DOCX, TXT, MD)",
     openapi_extra=_IMPORT_SCHEMA,
@@ -131,6 +133,7 @@ async def get_product(product_id: uuid.UUID, service: KnowledgeServiceDep) -> Pr
 
 @router.put(
     "/{product_id}",
+    dependencies=[Editor],
     response_model=ProductRead,
     summary="Update a product (fields left out keep their value)",
     responses=_ERRORS,
@@ -140,7 +143,7 @@ async def update_product(product_id: uuid.UUID, body: ProductUpdate, service: Kn
 
 
 @router.delete(
-    "/{product_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a product", responses={404: _ERRORS[404]}
+    "/{product_id}", dependencies=[Editor], status_code=status.HTTP_204_NO_CONTENT, summary="Delete a product", responses={404: _ERRORS[404]}
 )
 async def delete_product(product_id: uuid.UUID, service: KnowledgeServiceDep) -> Response:
     await service.delete_product(product_id)

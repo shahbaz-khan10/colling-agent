@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     # Long text is synthesized in chunks of whole sentences up to this length.
     tts_chunk_max_chars: int = Field(default=300, ge=50, le=1000)
     tts_sentence_pause_ms: int = Field(default=180, ge=0, le=1000)
+    # Phone calls hear the start of a sentence while the rest is being generated (GPU only).
+    tts_streaming: bool = True
     tts_timeout_seconds: float = Field(default=180.0, gt=0, le=1800)
     tts_max_concurrency: int = Field(default=1, ge=1, le=4)
     # Load the model at startup if it is already downloaded (never downloads).

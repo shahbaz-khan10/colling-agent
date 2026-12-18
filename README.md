@@ -2,7 +2,7 @@
 
 An open-source, self-hosted platform for an AI outbound sales calling agent.
 
-**Current state: Phase 10 (dashboard and analytics). Telephony (Phase 8) is not yet proven on the public phone network.** The platform has a
+**Current state: Phase 11 (access control and faster speech). Telephony (Phase 8) is not yet proven on the public phone network.** The platform has a
 FastAPI backend, PostgreSQL with migrations, a Next.js dashboard, a local LLM
 "brain" served by Ollama, local speech-to-text (faster-whisper), local
 text-to-speech (Qwen3-TTS) and a real-time conversation engine. You can talk
@@ -248,11 +248,13 @@ request ends. Empty, damaged, too long and unsupported files get a clear
 
 ```bash
 # transcription only
-curl -F "file=@call.mp3" http://localhost:8000/api/v1/stt/transcribe
+curl -F "file=@call.mp3" http://localhost:8000/api/v1/stt/transcribe \
+     -H "Authorization: Bearer $TOKEN"
 
 # transcription + AI reply, continuing a conversation
 curl -F "file=@call.wav" -F "ai_reply=true" \
-     -F "conversation_id=3f0c...-uuid" http://localhost:8000/api/v1/stt/transcribe
+     -F "conversation_id=3f0c...-uuid" http://localhost:8000/api/v1/stt/transcribe \
+     -H "Authorization: Bearer $TOKEN"
 ```
 
 ```json
@@ -394,6 +396,7 @@ cd frontend && BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm run dev
 | `TTS_MAX_TEXT_CHARS` | `1000` | Request limit |
 | `TTS_CHUNK_MAX_CHARS` | `300` | Long text is generated in whole-sentence chunks of this size |
 | `TTS_SENTENCE_PAUSE_MS` | `180` | Silence between chunks |
+| `TTS_STREAMING` | `true` | Phone calls: play a sentence while it is being generated (NVIDIA GPU only) |
 | `TTS_TIMEOUT_SECONDS` | `180` | Per request |
 | `TTS_MAX_CONCURRENCY` | `1` | Generations at once (others wait) |
 | `TTS_PRELOAD_MODEL` | `false` | Load at startup if downloaded (~3.5 GB RAM on CPU) |
@@ -402,15 +405,15 @@ cd frontend && BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm run dev
 
 ```bash
 # JSON with base64 audio + metadata
-curl -X POST localhost:8000/api/v1/tts/synthesize -H "content-type: application/json" \
+curl -X POST localhost:8000/api/v1/tts/synthesize -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
      -d '{"text":"Hi, do you have a minute?","voice":"aiden","speed":1.0,"format":"wav"}'
 
 # raw audio file
-curl -X POST localhost:8000/api/v1/tts/synthesize -H "content-type: application/json" \
+curl -X POST localhost:8000/api/v1/tts/synthesize -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
      -d '{"text":"Hi!","format":"mp3","response":"audio"}' -o hi.mp3
 
 # customer text -> AI brain (same memory) -> spoken reply
-curl -X POST localhost:8000/api/v1/tts/chat -H "content-type: application/json" \
+curl -X POST localhost:8000/api/v1/tts/chat -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
      -d '{"message":"Do you sell wireless headphones?","voice":"aiden"}'
 ```
 
@@ -421,9 +424,9 @@ base64), `text` (what was spoken), `voice`, `speed`, `chunks`, `timing`
 result in `chat` and the audio in `speech`. If speech fails, the text reply
 is still returned with `tts_error`.
 
-`POST /api/v1/tts/stream` answers **501**. The qwen-tts package produces
-complete audio only: its `non_streaming_mode=False` flag just simulates
-streaming text input. So streaming is not offered rather than faked.
+`POST /api/v1/tts/stream` answers **501**: speech is not streamed over HTTP. On
+phone calls it is, with an NVIDIA GPU (`TTS_STREAMING=true`): the customer hears the
+start of a sentence while the rest is being generated. On a CPU sentences stay whole.
 
 ### Measured performance (this project's dev machine)
 
@@ -539,7 +542,8 @@ Open **Live Conversation**, allow the microphone, put on headphones and talk.
 
 WebSocket `ws://<backend>/api/v1/realtime/ws`, from the client:
 
-- first message: `{"type":"start","conversation_id"?,"voice"?,"speed"?}`;
+- first message: `{"type":"start","ticket","conversation_id"?,"voice"?,"speed"?}`. The ticket comes from
+  `POST /api/v1/realtime/ticket`, works once and for one minute;
 - then binary 16-bit little-endian mono PCM at 16 kHz;
 - JSON `{"type":"playback","event":"started"|"ended"|"error","seq":n}` and `{"type":"stop"}`.
 
@@ -946,6 +950,16 @@ Latest recorded results are in [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
 
 ## API endpoints
 
+The AI, speech, voice, product and knowledge endpoints need a sign-in (`Authorization: Bearer <token>`)
+or the `X-API-Key` header (= `TELEPHONY_API_KEY`). Only an owner or admin, or a program with the key, may
+change the catalogue. Health checks are open. Create the first user as described in [docs/CRM.md](docs/CRM.md#start).
+In the `curl` examples of this file, `$TOKEN` is the `token` from the login:
+
+```bash
+curl -s localhost:8000/api/v1/auth/login -H 'content-type: application/json' \
+  -d '{"email": "you@example.com", "password": "..."}'
+```
+
 | Method | Path                   | Description |
 | ------ | ---------------------- | ----------- |
 | GET    | `/health`              | App and database health. `200` when healthy, `503` when the database is unreachable. |
@@ -964,7 +978,7 @@ Latest recorded results are in [docs/PHASE_STATUS.md](docs/PHASE_STATUS.md).
 Chat example:
 
 ```bash
-curl -s localhost:8000/api/v1/ai/chat -H 'content-type: application/json' \
+curl -s localhost:8000/api/v1/ai/chat -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"message": "Hi, what does your premium plan cost?"}'
 ```
 
@@ -1023,7 +1037,7 @@ Text-to-speech:
 | ------ | ---- | ----------- |
 | POST | `/api/v1/tts/synthesize` | Text → speech (`wav`/`mp3`/`pcm`, JSON or raw audio). `422` empty/too long text, unknown voice, bad settings; `503` model missing; `504` timeout. |
 | POST | `/api/v1/tts/chat` | Customer text → Phase 2 AI reply → speech of the reply. |
-| POST | `/api/v1/tts/stream` | `501`: the current provider cannot stream. |
+| POST | `/api/v1/tts/stream` | `501`: speech is streamed on phone calls only. |
 | GET | `/api/v1/tts/health` | Provider, model, downloaded/loaded, device, dtype. `503` when not ready. |
 | GET | `/api/v1/tts/voices` | Voices the model really has, supported controls, formats, unavailable profiles. |
 
@@ -1044,6 +1058,7 @@ Real-time conversation:
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
+| POST | `/api/v1/realtime/ticket` | Permission for a signed-in user to open one voice WebSocket. |
 | WS | `/api/v1/realtime/ws` | Voice conversation (see "Real-time voice conversation"). Only origins in `CORS_ORIGINS`. |
 | GET | `/api/v1/realtime/health` | VAD, STT, AI and TTS readiness, open sessions, timing settings. `degraded` without TTS, `503` when unusable. |
 | GET | `/api/v1/realtime/events` | Logged session events, by `session_id` or `conversation_id`. |

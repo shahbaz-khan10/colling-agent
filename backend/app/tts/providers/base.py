@@ -10,6 +10,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -51,6 +52,9 @@ class SynthesisOptions:
     language: str  # ISO code, e.g. "en"
     # Set when the listener interrupts; providers that can stop mid-generation check it.
     cancel_event: threading.Event | None = None
+    # Providers with `controls.streaming` call this from the worker thread with each piece of
+    # audio as soon as it exists, and with final=True for the last one.
+    on_audio: Callable[[Any, int, bool], None] | None = None
 
 
 @dataclass(frozen=True)

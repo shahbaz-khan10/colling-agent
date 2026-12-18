@@ -48,7 +48,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </ul>
       </nav>
 
-      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">Phase 10 · Dashboard and analytics</div>
+      <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">Phase 11 · Access control and faster speech</div>
     </div>
   );
 }

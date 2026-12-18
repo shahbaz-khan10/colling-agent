@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from typing import Any
 
 from app.tts.providers.base import (
     RawAudio,
@@ -88,6 +89,25 @@ class FakeTTSProvider(TTSProvider):
         return RawAudio(samples=np.concatenate([silence, tone, silence]), sample_rate=self.sample_rate)
 
 
+class StreamingTTSProvider(FakeTTSProvider):
+    """Hands over its audio in pieces of 0.4 s, like a model on a GPU."""
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(controls=VoiceControls(speed=True, streaming=True), **kw)
+        self.pieces = 0
+
+    def synthesize_sync(self, text: str, options: SynthesisOptions) -> RawAudio:
+        raw = super().synthesize_sync(text, options)
+        if options.on_audio is not None:
+            step = int(0.4 * raw.sample_rate)
+            starts = range(0, raw.samples.size, step)
+            for i in starts:
+                self.pieces += 1
+                options.on_audio(raw.samples[i : i + step], raw.sample_rate, i == starts[-1])
+                time.sleep(0.02)
+        return raw
+
+
 class BrokenAudioProvider(FakeTTSProvider):
     def synthesize_sync(self, text: str, options: SynthesisOptions) -> RawAudio:
         import numpy as np
@@ -95,4 +115,4 @@ class BrokenAudioProvider(FakeTTSProvider):
         return RawAudio(samples=np.array([np.nan, 0.1], dtype=np.float32), sample_rate=self.sample_rate)
 
 
-__all__ = ["FAKE_TTS_MODEL", "FAKE_VOICES", "BrokenAudioProvider", "FakeTTSProvider", "TTSError"]
+__all__ = ["FAKE_TTS_MODEL", "FAKE_VOICES", "BrokenAudioProvider", "FakeTTSProvider", "StreamingTTSProvider", "TTSError"]

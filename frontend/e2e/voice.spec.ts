@@ -1,5 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import { signedIn } from "./signedIn";
+
 /**
  * Text-to-Speech page: loading, success and error states with a mocked
  * backend. These check the UI, not how the generated voice sounds.
@@ -41,6 +43,7 @@ const SPEECH = {
 };
 
 async function mockBackend(page: Page, opts: { health?: object; synthesize?: (r: Route) => Promise<void> } = {}) {
+  await signedIn(page);
   await page.route("**/api/tts/health", (r) =>
     r.fulfill({ status: (opts.health as { ready?: boolean })?.ready === false ? 503 : 200, json: opts.health ?? HEALTH_OK }),
   );

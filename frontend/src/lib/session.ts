@@ -29,12 +29,18 @@ export function isForeign(req: NextRequest): boolean {
   }
 }
 
-export async function forward(req: NextRequest, path: string): Promise<Response> {
-  if (isForeign(req)) return problem(403, "foreign_origin", "This request came from another website.");
+export const foreign = () => problem(403, "foreign_origin", "This request came from another website.");
+
+/** The user's login, for requests from this server to the backend. */
+export function sessionHeader(req: NextRequest): Record<string, string> {
   const token = req.cookies.get(COOKIE)?.value;
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const init: RequestInit = { method: req.method, headers, cache: "no-store", signal: req.signal };
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function forward(req: NextRequest, path: string, method = req.method): Promise<Response> {
+  if (isForeign(req)) return foreign();
+  const headers: Record<string, string> = { Accept: "application/json", ...sessionHeader(req) };
+  const init: RequestInit = { method, headers, cache: "no-store", signal: req.signal };
   if (req.method !== "GET" && req.method !== "DELETE") {
     headers["Content-Type"] = "application/json";
     init.body = await req.text();

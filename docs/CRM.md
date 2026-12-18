@@ -119,4 +119,4 @@ Use HTTPS outside your own computer: without it, passwords travel unprotected.
 - Recordings are deleted by the telephony service, so it must be running for that.
 - Chat and browser voice conversations are not linked to customers (they have no number).
 - The sign-in limit is kept in memory: it restarts with the backend.
-- Products, playground and voice pages still work without signing in, as before.
+- Products, playground and voice pages need a sign-in too (Phase 11). Members can read the catalogue; only owners and admins change it.

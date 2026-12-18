@@ -27,7 +27,21 @@ os.environ["CRM_BACKGROUND"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.auth.access import Tickets, require_access, require_editor  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _signed_in(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Most tests are not about who may ask. Tests marked `access` get the real checks."""
+    if request.node.get_closest_marker("access"):
+        yield
+        return
+    app.dependency_overrides[require_access] = app.dependency_overrides[require_editor] = lambda: None
+    monkeypatch.setattr(Tickets, "use", lambda self, ticket: True)
+    yield
+    app.dependency_overrides.pop(require_access, None)
+    app.dependency_overrides.pop(require_editor, None)
 
 
 @pytest.fixture

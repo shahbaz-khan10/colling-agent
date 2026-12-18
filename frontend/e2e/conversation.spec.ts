@@ -1,5 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
+import { signedIn } from "./signedIn";
+
 /**
  * Live Conversation page with a mocked voice engine. Chrome's fake microphone
  * provides audio; a mocked WebSocket server plays a scripted conversation.
@@ -53,8 +55,9 @@ type Server = {
 };
 
 async function mockEngine(page: Page, opts: { health?: object; healthStatus?: number } = {}): Promise<Server> {
+  await signedIn(page);
   await page.route("**/api/realtime/health", (r) => r.fulfill({ status: opts.healthStatus ?? 200, json: opts.health ?? HEALTH }));
-  await page.route("**/api/realtime/config", (r) => r.fulfill({ json: { websocket_url: "ws://voice.test/api/v1/realtime/ws" } }));
+  await page.route("**/api/realtime/config", (r) => r.fulfill({ json: { websocket_url: "ws://voice.test/api/v1/realtime/ws", ticket: "once" } }));
   await page.route("**/api/tts/voices", (r) => r.fulfill({ json: VOICES }));
   let socket: WebSocketRoute | null = null;
   let bytes = 0;

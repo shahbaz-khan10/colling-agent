@@ -9,9 +9,10 @@ model's config.json and the qwen-tts 0.1.1 source):
   offered here.
 - The 0.6B model ignores style instructions (`instruct`); the 1.7B model
   accepts them. Neither has speed or pitch parameters.
-- The qwen-tts package returns complete waveforms. Its `non_streaming_mode`
-  flag only simulates streaming *text input*; there is no streaming audio
-  output, so this provider does not claim streaming.
+- The qwen-tts package returns complete waveforms. The model itself produces
+  one frame (80 ms) after another and its decoder only looks back, so on a GPU
+  this provider reads the frames while they are made and decodes them in pieces
+  (see `_Pieces`). On a CPU speech is made slower than it is spoken: no streaming.
 - Models are loaded from a local folder with the Hugging Face hub in offline
   mode, so a missing file is an error rather than a download.
 """
@@ -23,6 +24,8 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +100,39 @@ def _quiet_libraries() -> None:
         hf_logging.set_verbosity_error()
     except ImportError:
         pass
+
+
+class _Pieces:
+    """Decodes speech while it is being generated, instead of after the last word."""
+
+    FIRST, NEXT = 12, 8  # frames of 80 ms
+    CONTEXT = 72  # frames the decoder looks back
+
+    def __init__(self, model: Any, on_audio: Callable[[Any, int, bool], None]) -> None:
+        self._decoder = model.model.speech_tokenizer.model.decoder
+        self._end_code = model.model.config.talker_config.codec_eos_token_id
+        self._on_audio = on_audio
+        self._frames: list[Any] = []
+        self._done = 0  # frames already handed over
+        self.samples_per_frame = int(self._decoder.total_upsample)
+        self.sample_rate = int(model.model.speech_tokenizer.get_output_sample_rate())
+
+    def after_step(self, _module: object, _args: object, output: Any) -> None:
+        codes = output.hidden_states[1]
+        if codes is None or int(codes[0, 0]) == self._end_code:
+            return
+        self._frames.append(codes)
+        if len(self._frames) - self._done >= (self.NEXT if self._done else self.FIRST):
+            import torch
+
+            start = max(0, self._done - self.CONTEXT)
+            wav = self._decoder(torch.stack(self._frames[start:], dim=-1))
+            new = wav.reshape(-1)[(self._done - start) * self.samples_per_frame :]
+            self._done = len(self._frames)
+            self._on_audio(new.float().cpu().numpy(), self.sample_rate, False)
+
+    def finish(self, whole: Any) -> None:
+        self._on_audio(whole[self._done * self.samples_per_frame :], self.sample_rate, True)
 
 
 def download_command(model: str) -> str:
@@ -232,7 +268,8 @@ class Qwen3TTSProvider(TTSProvider):
         if device == "cuda":
             from app.tts.providers.qwen3_fast import install
 
-            install(model)
+            if install(model):
+                self.controls = replace(self.controls, streaming=True)
         # Short warm-up so the first real request does not pay one-time costs.
         wavs, sr = model.generate_custom_voice(text="Hello.", language="english", speaker="aiden")
         if not len(wavs) or not np.isfinite(np.asarray(wavs[0])).all():
@@ -297,7 +334,8 @@ class Qwen3TTSProvider(TTSProvider):
             stop = options.cancel_event
             if stop is not None and stop.is_set():
                 raise TTSCancelledError("Speech generation was cancelled.")
-            hook = None
+            hooks = []
+            pieces = None
             if stop is not None:
                 # qwen-tts does not forward stopping criteria to generate(), so a
                 # pre-forward hook on the talker stops the decoding loop within one
@@ -306,7 +344,10 @@ class Qwen3TTSProvider(TTSProvider):
                     if stop.is_set():
                         raise _Interrupted
 
-                hook = self._model.model.talker.register_forward_pre_hook(_check)
+                hooks.append(self._model.model.talker.register_forward_pre_hook(_check))
+            if options.on_audio is not None and self.controls.streaming:
+                pieces = _Pieces(self._model, options.on_audio)
+                hooks.append(self._model.model.talker.register_forward_hook(pieces.after_step))
             try:
                 wavs, sr = self._model.generate_custom_voice(
                     text=text, language=language, speaker=options.voice.provider_voice
@@ -314,9 +355,11 @@ class Qwen3TTSProvider(TTSProvider):
             except _Interrupted:
                 raise TTSCancelledError("Speech generation was cancelled.") from None
             finally:
-                if hook is not None:
+                for hook in hooks:
                     hook.remove()
         samples = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
+        if pieces is not None:
+            pieces.finish(samples)
         return RawAudio(samples=samples, sample_rate=int(sr))
 
     async def aclose(self) -> None:

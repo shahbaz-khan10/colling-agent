@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { SignedIn } from "@/components/crm/SignedIn";
 import { PageHeader } from "@/components/PageHeader";
 import { SpeechPlayground } from "@/components/stt/SpeechPlayground";
 
@@ -12,7 +13,9 @@ export default function SpeechPage() {
         title="Speech to Text"
         description="Transcribe an audio file with the local speech model, and optionally pass the text to the AI brain."
       />
-      <SpeechPlayground />
+      <SignedIn>
+        <SpeechPlayground />
+      </SignedIn>
     </>
   );
 }

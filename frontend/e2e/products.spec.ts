@@ -1,5 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+import { signedIn } from "./signedIn";
+
 /**
  * Products page with a mocked backend: empty state, adding and editing a
  * product, import results and row errors, knowledge search, and the
@@ -30,6 +32,7 @@ interface Mock {
 }
 
 async function mockBackend(page: Page, mock: Mock) {
+  await signedIn(page);
   await page.route("**/api/knowledge/health", (r) =>
     r.fulfill({ status: (mock.health as { embedding_reachable?: boolean })?.embedding_reachable === false ? 503 : 200, json: mock.health ?? HEALTH }),
   );
@@ -223,4 +226,19 @@ test("embedding outage is shown and reindex is disabled", async ({ page }) => {
   if ((page.viewportSize()?.width ?? 0) >= 640) {
     await expect(page.getByTestId("product-row")).toContainText("5 pending");
   }
+});
+
+test("a member can read the catalogue but not change it", async ({ page }) => {
+  await mockBackend(page, { products: [AERO] });
+  await signedIn(page, "member");
+  await page.goto("/products");
+  await expect(page.getByTestId("product-row")).toHaveCount(1);
+  for (const name of ["Add product", "Edit", "Reindex", /^Delete/]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await expect(page.getByLabel("Import file")).toHaveCount(0);
+});
+
+test("the catalogue needs a login", async ({ page }) => {
+  await page.route("**/api/auth/me", (r) => r.fulfill({ status: 401, json: { error: { code: "not_signed_in", message: "Please sign in." } } }));
+  await page.goto("/products");
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 });
