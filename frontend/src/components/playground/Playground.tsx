@@ -304,7 +304,8 @@ export function Playground() {
               <h2 className="mt-4 text-base font-semibold text-slate-900">Talk to the AI sales assistant</h2>
               <p className="mt-2 text-sm text-slate-600">
                 Type what a customer would say. In phone-call mode replies are short and plain, ready to be
-                spoken. No product data is connected yet, so the assistant will not quote prices or details.
+                spoken. Prices and product details come from your product catalogue; if something is not in it,
+                the assistant says so instead of guessing.
               </p>
             </div>
           ) : (
