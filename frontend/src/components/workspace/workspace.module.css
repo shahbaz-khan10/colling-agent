@@ -91,7 +91,7 @@
 .timerIdle { color: var(--muted); }
 .callState { font-size: 12px; color: var(--muted); text-align: left; margin-top: 2px; }
 .callActions { display: flex; gap: 8px; margin-top: 10px; }
-.btn { padding: 8px 14px; border-radius: 8px; border: none; font-size: 13px; cursor: pointer; font-weight: 600; transition: .15s; }
+.btn { padding: 8px 14px; border-radius: 8px; border: none; font-size: 13px; cursor: pointer; font-weight: 600; transition: .15s; white-space: nowrap; }
 .btn:hover { opacity: .85; }
 .btn:disabled { opacity: .4; cursor: not-allowed; }
 .btnGreen { background: var(--green); color: #052e16; }
@@ -140,6 +140,8 @@
   border-right: 3px solid var(--amber); margin-bottom: 6px; line-height: 1.5;
 }
 .battleHeard { background: #2a2414; }
+.battleLabel { display: block; font-weight: 600; }
+.battleReply { display: block; margin-top: 3px; color: var(--text); }
 .battleQuote { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; direction: ltr; text-align: left; }
 .nextStep { font-size: 13px; padding: 8px; border-radius: 8px; background: #14261a; border-right: 3px solid var(--green); line-height: 1.5; }
 .ltr { direction: ltr; unicode-bidi: isolate; }

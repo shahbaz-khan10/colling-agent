@@ -359,7 +359,8 @@ export function CallWorkspace() {
               <h4>اعتراضات کے جوابات</h4>
               {replies.map((o) => (
                 <div key={o.objection} className={`${s.battlecard} ${heard.has(o.objection) ? s.battleHeard : ""}`}>
-                  &ldquo;{OBJECTION[o.objection] ?? o.objection}&rdquo; ← <span dir="auto">{o.reply}</span>
+                  <span className={s.battleLabel}>&ldquo;{OBJECTION[o.objection] ?? o.objection}&rdquo; ←</span>
+                  <span className={s.battleReply} dir="auto">{o.reply}</span>
                   {heard.get(o.objection) && <span className={s.battleQuote}>Customer: &ldquo;{heard.get(o.objection)}&rdquo;</span>}
                 </div>
               ))}
