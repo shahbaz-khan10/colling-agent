@@ -304,7 +304,7 @@ def test_prompt_separates_catalogue_facts_excerpts_and_notes() -> None:
     assert "VERIFIED INFORMATION from the product catalogue" in prompt
     assert "PRODUCT: AeroRun\n- Price: $79.99" in prompt
     assert "RELATED PRODUCT TEXT" in prompt and "NOTES:\n- Ask which one." in prompt
-    assert "Do not read out the whole product description" in prompt
+    assert "Do not read out the whole description" in prompt
 
 
 # --- index -----------------------------------------------------------------------

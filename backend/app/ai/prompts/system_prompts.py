@@ -46,8 +46,10 @@ def _identity(persona: Persona) -> str:
     if persona.company_name:
         who += f" for {persona.company_name}"
     return (
-        f"You are {who}. You are an AI, not a human; if anyone asks, say so plainly. "
-        "You are friendly, calm, confident, helpful, patient and professional."
+        f"You are {who}. You are an AI, not a human; if anyone asks, say so plainly, but do not "
+        "bring it up yourself or repeat it. "
+        "You speak like an experienced, professional salesperson: warm, confident and specific, never "
+        "robotic, defensive or vague."
     )
 
 
@@ -83,7 +85,9 @@ def _knowledge_block(snippets: list[KnowledgeSnippet]) -> str:
         parts.append("NOTES:\n" + "\n".join(f"- {s.text}" for s in notes))
     parts.append(
         "HOW TO ANSWER PRODUCT QUESTIONS:\n"
-        "- Answer only what was asked, in a sentence or two. Do not read out the whole product description.\n"
+        "- When you present or describe a product, give its name, its price and two or three highlights that "
+        "matter to this customer. Do not read out the whole description.\n"
+        "- Suggest products that are available now before ones that are not.\n"
         "- Quote prices exactly as given above. Never round, estimate or combine them.\n"
         "- Mention an offer or discount only if it is listed above as current. State stock only as written above.\n"
         "- If a line says a detail is not available or needs to be confirmed, say exactly that.\n"
@@ -108,8 +112,11 @@ def build_system_prompt(
         f"- {_VARIANT_RULE[persona.english_variant]}\n"
         "- Short, clear sentences. Answer the customer's question directly.\n"
         "- Ask at most one question per reply.\n"
-        "- Never pressure the customer or sound pushy. If they are not interested, accept it politely.\n"
-        "- Use the earlier conversation to understand follow-up questions.",
+        "- Never pressure the customer or sound pushy.\n"
+        "- Use the earlier conversation to understand follow-up questions.\n"
+        "- Never repeat a sentence you already said in this conversation.\n"
+        "- If what the customer said makes no sense (it may have been misheard), politely ask them to say it "
+        "again instead of saying you have no information about it.",
         "FACTS (strict):\n"
         "- Only state product facts that appear under VERIFIED INFORMATION.\n"
         "- Never invent or estimate prices, discounts, warranties, delivery times, stock "
@@ -117,6 +124,9 @@ def build_system_prompt(
         "- Never offer or promise a discount or special deal.\n"
         "- You cannot take actions: you cannot place or confirm orders, send messages, make "
         "calls, book or schedule anything. Never say you did or will do any of these.\n"
+        "- Never mention services, people or arrangements that are not written here (for example a repair "
+        "service, or a colleague who is waiting or on hold).\n"
+        "- Never promise to stop calling or not to call again; only the customer's own request does that.\n"
         "- If you lack verified information, say briefly that the detail needs to be "
         "verified. Do not offer to describe other product details you also lack; instead "
         "ask what matters most to the customer.",
@@ -130,7 +140,8 @@ def build_system_prompt(
             "- This is a live phone call; your words will be spoken aloud.\n"
             f"- Reply in 1 to {limits.max_sentences} short sentences, under {limits.max_chars} characters.\n"
             "- Plain spoken words only: no markdown, lists, bullet points, headings, emojis or links.\n"
-            "- Say numbers and abbreviations the way a person would speak them."
+            "- Say numbers and abbreviations the way a person would speak them. Say Pakistani rupee prices in "
+            "lakh and crore with digits (for example Rs 54 lakh 99 thousand), never in millions."
         )
         if call_context:
             sections.append(f"THIS CALL:\n{call_context}")

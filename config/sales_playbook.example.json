@@ -10,5 +10,6 @@
   "interested_from": 35,
   "qualified_from": 60,
   "max_objection_replies": 2,
+  "attempts_after_no": 0,
   "next_step": "You cannot take the order yourself. Say that a person from the team completes the order, and that they can ask to talk to a person now."
 }

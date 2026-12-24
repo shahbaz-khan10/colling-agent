@@ -114,3 +114,17 @@ def test_empty_model_output_falls_back_to_verification() -> None:
     outcome = shaper().shape("   **   ")
     assert outcome.text == VERIFICATION_RESPONSE
     assert outcome.triggered_rules == ["empty_response"]
+
+
+def test_rupee_prices_in_lakh_and_crore_are_checked_like_any_price() -> None:
+    from decimal import Decimal
+
+    from app.ai.safety import VerifiedFacts
+    from app.ai.safety.guardrails import money_amounts
+
+    facts = VerifiedFacts(prices=frozenset({Decimal("5499000"), Decimal("2650000"), Decimal("13500000")}))
+    for said in ("Rs 54 lakh 99 thousand", "Rs 26.5 lakh", "Rs 1 crore 35 lakh", "twenty six lakh fifty thousand rupees"):
+        assert check_sentence(f"It costs {said}.", has_verified_knowledge=True, facts=facts) == [], said
+    assert money_amounts("It costs Rs 54 lakh 99 thousand.") == [Decimal("5499000")]
+    assert check_sentence("It costs Rs 60 lakh.", has_verified_knowledge=True, facts=facts) == ["price"]
+    assert money_amounts("It has a 2 thousand km service and does 16 km per litre.") == []

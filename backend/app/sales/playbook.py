@@ -95,6 +95,15 @@ class Playbook(_Strict):
     qualified_from: int = Field(default=60, ge=1, le=100)
     # After a customer repeats the same objection this often, the subject is closed.
     max_objection_replies: int = Field(default=2, ge=1, le=5)
+    # How many times the AI may try again after the customer says no (0: it accepts the first no).
+    # "Stop calling me" and "talk to a person" are always obeyed at once.
+    attempts_after_no: int = Field(default=0, ge=0, le=5)
+    after_no: str = Field(
+        default="They said no. Do not give up yet, but stay polite and never pushy. Accept it in a few words, then "
+        "try one new angle that fits what they said: another listed product (a cheaper one if price matters), or a "
+        "listed payment option or offer. Ask one short question. Never repeat an angle you already tried.",
+        max_length=500,
+    )
     # How a purchase really continues. Spoken to customers, so it must be true.
     next_step: str = Field(
         default="You cannot take the order yourself. Say that a person from the team completes the order, "

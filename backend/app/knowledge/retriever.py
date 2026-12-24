@@ -23,6 +23,7 @@ from typing import Any
 from app.ai.knowledge import KnowledgeSnippet
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.knowledge.facts import money
 from app.knowledge.index import Hit, VectorIndex
 from app.knowledge.service import KnowledgeService, chunk_source
 from app.knowledge.text import mask_money
@@ -33,6 +34,7 @@ logger = get_logger("app.knowledge.retriever")
 _EXCERPT_KINDS = (ChunkKind.FAQ, ChunkKind.DOCUMENT)
 _EXCERPT_CHARS = 600
 _MAX_EXCERPTS = 3
+_CATALOGUE_NAMES = 15  # up to this many products, every turn lists the whole range with prices
 # A question about a detail of one product (needs to know which product).
 _DETAIL_QUESTION = re.compile(
     r"\b(?:price|cost|how much|discount|offer|deal|sale|stock|available|availability|warranty|"
@@ -84,6 +86,8 @@ class ProductKnowledgeRetriever:
             return []  # empty catalogue: the default "nothing is verified" prompt applies
         named = index.named_products(query)
         focus = [] if named else self._focus(index, history)
+        if focus and not _REFERENCE.search(query) and await self._about_another(index, query, focus[0]):
+            focus = []  # "tell me about the SUV" after talking about a hatchback
 
         search_text = query
         if focus and (len(query.split()) <= 12 or _REFERENCE.search(query)):
@@ -154,11 +158,13 @@ class ProductKnowledgeRetriever:
             notes.append(
                 KnowledgeSnippet(
                     text="The product catalogue has no information that matches this message. If the customer "
-                    "asks about a product or a product detail, say you don't have that information.",
+                    "asks about a product detail, say you don't have that information.",
                     source="retrieval:no_match",
                     kind="note",
                 )
             )
+        if overview := await self._range(index):
+            notes.append(overview)
         logger.debug(
             "Knowledge retrieved",
             extra={
@@ -171,6 +177,53 @@ class ProductKnowledgeRetriever:
             },
         )
         return snippets + notes
+
+    async def _about_another(self, index: VectorIndex, query: str, focus: uuid.UUID) -> bool:
+        """The message, read on its own, is clearly about one other product."""
+        hits = index.search(
+            query, await self.service.embed_query(query),
+            limit=self.settings.knowledge_top_k, min_score=self.settings.knowledge_min_score,
+        )
+        best: dict[uuid.UUID, float] = {}
+        for h in hits:
+            if h.chunk.product_id is not None:
+                best.setdefault(h.chunk.product_id, h.score)
+        ranked = sorted(best.items(), key=lambda kv: kv[1], reverse=True)
+        if not ranked or ranked[0][0] == focus:
+            return False
+        # Text that many products share (the same FAQ) gives no clear winner.
+        return len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 0.03
+
+    async def _range(self, index: VectorIndex) -> KnowledgeSnippet | None:
+        """Every product in one line each, so the model can name the range and suggest a cheaper one,
+        and never says that nothing is for sale."""
+        if not index.products or len(index.products) > _CATALOGUE_NAMES:
+            if index.products:
+                listed = sorted(p.name for p in index.products.values())
+                names = ", ".join(listed[:_CATALOGUE_NAMES])
+                return KnowledgeSnippet(
+                    text=f"We sell many products, among them: {names}. Never say that we have no products.",
+                    source="retrieval:catalogue", kind="note",
+                )
+            return None
+        lines, prices = [], []
+        sheets = sorted(await self.service.fact_sheets(list(index.products)), key=lambda x: (x.price is None, x.price or 0))
+        for sheet in sheets:
+            parts = [sheet.name]
+            if sheet.category:
+                parts.append(sheet.category)
+            if sheet.price_quotable and sheet.price is not None:
+                parts.append(money(sheet.price, sheet.currency))
+                prices.append(sheet.price)
+            if sheet.available is False:
+                parts.append("not available now")
+            lines.append("- " + ", ".join(parts))
+        return KnowledgeSnippet(
+            text="OUR WHOLE RANGE (cheapest first):\n" + "\n".join(lines) + "\nIf asked what we sell, name a few that "
+            "fit. If price or budget is a problem, suggest a cheaper one from this list. Never say that we have no "
+            "products, and never say we lack a kind of product that is in this list.",
+            source="retrieval:catalogue", kind="note", prices=tuple(prices),
+        )
 
     def _excerpts(self, hits: list[Hit], chosen: list[uuid.UUID]) -> list[KnowledgeSnippet]:
         out: list[KnowledgeSnippet] = []

@@ -108,10 +108,13 @@ _BUY = _re(
     r"|\b(?:how|where) (?:do|can|could|would) (?:i|we) (?:\w+ )?(?:buy|order|purchase|pay|get (?:it|one|them))\b"
     r"|\b(?:can|could|may) (?:i|we) (?:buy|order|purchase|place an order|pay)\b"
     r"|\bplace (?:an|the|my) order\b|\bsign me up\b|\blet's (?:do it|go ahead|go for it)\b|\bi'll take (?:it|them|one|two)\b"
+    r"|\b(?:i'd like|i would like|i want|we want|can i|could i|let me|i'll|i will|i'm ready to|ready to|happy to|"
+    r"how (?:do|can) i) (?:to )?(?:\w+ )?(?:book|reserve|test[- ]drive)\b"
+    r"|\b(?:i'd like|i would like|i want|we want|can i (?:get|have)|book me) an? (?:test[- ]drive|booking)\b"
 )
 _NOT_BUY = _re(
     r"\b(?:don't|do not|won't|will not|not going to|never|wouldn't|not ready to|not sure|before i|if i|thinking about|time to)\b"
-    r"[^.?!]{0,30}\b(?:buy|order|purchase|take|get|pay)"
+    r"[^.?!]{0,30}\b(?:buy|order|purchase|take|get|pay|book|reserve|test[- ]drive)"
 )
 # "I want to get some information", "let me take a look".
 _NOT_A_PURCHASE = _re(

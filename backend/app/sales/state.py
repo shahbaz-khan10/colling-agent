@@ -231,12 +231,21 @@ def read(messages: Iterable[Any], find_names: NameFinder = lambda _: []) -> Sale
     return reader.s
 
 
+def refusals(s: SalesState) -> int:
+    return next((o.times for o in s.objections if o.type is Objection.NOT_INTERESTED), 0)
+
+
+def persuading(s: SalesState, playbook: Playbook) -> bool:
+    """The customer said no, and the playbook lets the AI try again."""
+    return bool(s.declined and not s.stop_calling and 0 < refusals(s) <= playbook.attempts_after_no)
+
+
 def next_stage(s: SalesState, playbook: Playbook) -> Stage:
     """The most useful step now. It depends on what the customer said, not on a fixed
     order, and it is only advice: the customer's own question always comes first."""
     if s.human_requested:
         return Stage.HUMAN_HANDOFF
-    if s.declined:
+    if s.declined and not persuading(s, playbook):
         return Stage.DECLINED
     can = playbook.enabled
     if s.open_objections and can(Stage.HANDLE_OBJECTION):

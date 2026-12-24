@@ -130,7 +130,7 @@ _UNITS = {
     )
 }
 _TENS = {w: (i + 2) * 10 for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
-_SCALES = {"hundred": 100, "thousand": 1000, "million": 1_000_000}
+_SCALES = {"hundred": 100, "thousand": 1000, "lakh": 100_000, "lac": 100_000, "million": 1_000_000, "crore": 10_000_000}
 # Longest first, so "ninety" is not read as "nine" + "ty".
 _NUM_WORD = "|".join(sorted([*_UNITS, *_TENS, *_SCALES], key=len, reverse=True))
 _WORDS = rf"(?:(?:{_NUM_WORD})\b(?:[\s-]+(?:and\s+)?(?:{_NUM_WORD})\b)*)"
@@ -186,9 +186,35 @@ def number_from_text(text: str) -> Decimal | None:
     return _words_to_number(re.sub(r"\b(?:a|and)\b", " ", text))
 
 
+_DIGIT_SCALES = {"crore": 10_000_000, "million": 1_000_000, "lakh": 100_000, "lac": 100_000, "thousand": 1000, "hundred": 100}
+_SCALED = re.compile(
+    rf"\b({_NUMBER})\s?(crore|million|lakh|lac|thousand)\b(?:\s+(?:and\s+)?({_NUMBER})\s?(lakh|lac|thousand|hundred)?\b)?",
+    re.I,
+)
+
+
+def _expand_scales(sentence: str) -> str:
+    """"Rs 54 lakh 99 thousand" -> "Rs 5499000", so the amount can be checked like any other."""
+
+    def full(m: re.Match[str]) -> str:
+        first, scale = _to_decimal(m.group(1)), _DIGIT_SCALES[m.group(2).lower()]
+        if first is None:
+            return m.group(0)
+        value = first * scale
+        rest, rest_scale = m.group(3), _DIGIT_SCALES.get((m.group(4) or "").lower(), 1)
+        if rest is not None:
+            if rest_scale >= scale or (v := _to_decimal(rest)) is None:
+                return m.group(0)
+            value += v * rest_scale
+        return str(int(value)) if value == value.to_integral_value() else str(value)
+
+    return _SCALED.sub(full, sentence)
+
+
 def money_amounts(sentence: str) -> list[Decimal]:
     """Every money amount stated in a sentence, in digits or in words."""
     found: list[Decimal] = []
+    sentence = _expand_scales(sentence)
     for m in _MONEY_PREFIX.finditer(sentence):
         if (v := _to_decimal(m.group(1))) is not None:
             found.append(v)
@@ -373,7 +399,7 @@ class ResponseShaper:
             return [VERIFICATION_RESPONSE]
         if self.unwanted is not None and (why := self.unwanted(sentence)):
             self.left_out.append(why)
-            if why not in ("pressure", "unsupported_feature"):
+            if why not in ("pressure", "unsupported_feature", "unbacked_promise"):
                 self._spare = self._spare or sentence
             replacement = self.instead(sentence, why) if self.instead else None
             if replacement is None or replacement in self._emitted:

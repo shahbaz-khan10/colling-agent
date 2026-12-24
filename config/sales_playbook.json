@@ -1,0 +1,17 @@
+{
+  "stages": {
+    "present_products": {
+      "goal": "Suggest the car that fits best: say its name, its price and two highlights that match what they told you. Then close: ask if they would like to book a test drive."
+    },
+    "explain_benefits": {
+      "goal": "Explain in simple words what one or two features mean for this customer. Then close: ask if they would like to book a test drive or reserve the car."
+    },
+    "understand_budget": {
+      "goal": "Answer them first. Then, if it fits naturally, ask what budget they have in mind so you can suggest the right car."
+    }
+  },
+  "attempts_after_no": 5,
+  "max_objection_replies": 4,
+  "after_no": "They said no. Do not give up yet, but stay polite, warm and never pushy. Accept it in a few words, then try one new angle that fits what they said: a different listed car (a cheaper one if price or budget is the problem), the listed financing or trade-in option, a listed offer, or a test drive. Ask one short question. Never repeat an angle you already tried.",
+  "next_step": "You cannot book it yourself. Confirm the car by name and price, then say that someone from our showroom team will call them back soon to arrange the test drive or booking. Ask if there is anything else they would like to know about the car."
+}

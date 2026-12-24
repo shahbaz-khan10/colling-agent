@@ -190,7 +190,10 @@ def test_customer_showing_purchase_interest(shop: Shop) -> None:
     assert a["score"] == 100 and a["band"] == "qualified" and "not a prediction" in a["score_note"]
     quotes = [e["quote"] for f in a["factors"] for e in f["evidence"]]
     assert "Great, I'll take it. I need it this week" in quotes
-    assert shop.lead()["status"] == "qualified"  # not "converted": nobody confirmed a purchase
+    lead = shop.lead()
+    assert lead["status"] == "qualified"  # not "converted": nobody confirmed a purchase
+    # The AI says the team completes the purchase, so a call back is planned.
+    assert lead["follow_up_required"] and "wants to buy" in lead["follow_up_reason"]
 
 
 def test_customer_asking_for_a_human(shop: Shop) -> None:

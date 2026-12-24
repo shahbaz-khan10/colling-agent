@@ -161,7 +161,7 @@ def phones() -> Iterator[Install]:
                     "telephony_caller_id": "+922112345678",
                     "telephony_outbound_hours": "",
                     "telephony_handoff_targets": "7002,7003",
-                    "telephony_test_extensions": "7001",
+                    "telephony_test_extensions": "7091",
                     "telephony_calls_per_minute": 600,
                     "telephony_max_attempts_per_day": 100,
                     "telephony_filler_after_ms": 0,
@@ -317,14 +317,14 @@ def test_rate_limit(phones: Install) -> None:
     call_id = p.dialed()
     p.emit(CallEnded(uuid.UUID(call_id), Outcome.BUSY))
     p.until(call_id, status="busy")
-    r = p.dial("7001")
+    r = p.dial("7091")
     assert r.status_code == 429 and "last minute" in r.json()["error"]["message"]
 
 
 def test_capacity(phones: Install) -> None:
     p = phones(conv_max_sessions=1)
     p.dialed()
-    r = p.dial("7001")
+    r = p.dial("7091")
     assert r.status_code == 429 and "busy" in r.json()["error"]["message"]
 
 
@@ -512,7 +512,7 @@ def test_inbound_outside_business_hours(phones: Install) -> None:
 
 def test_inbound_is_refused_when_busy(phones: Install) -> None:
     p = phones(conv_max_sessions=1)
-    p.dialed(number="7001")
+    p.dialed(number="7091")
     call_id = p.ring()
     assert ("reject", uuid.UUID(call_id)) in p.provider.log
     assert p.until(call_id, status="failed")["result"] == "not_accepted"

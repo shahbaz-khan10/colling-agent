@@ -46,6 +46,7 @@ from app.models import (
     PipelineStatus,
     Product,
 )
+from app.sales.store import BUYER_FOLLOW_UP
 
 logger = get_logger("app.crm.sync")
 
@@ -271,7 +272,9 @@ def _person_wanted(db: Session, call: Call, lead: Lead, customer: Customer, sett
     db.add(row)
     db.flush()
     log(
-        db, customer, ActivityKind.FOLLOW_UP, "Follow-up planned: the customer asked for a person", lead=lead, at=call.ended_at,
+        db, customer, ActivityKind.FOLLOW_UP,
+        "Follow-up planned: the customer wants to buy" if lead.follow_up_reason == BUYER_FOLLOW_UP
+        else "Follow-up planned: the customer asked for a person", lead=lead, at=call.ended_at,
         follow_up_id=row.id, call_id=call.id, data={"due_at": row.due_at.isoformat(), "status": "pending"},
     )
 

@@ -505,7 +505,9 @@ class CallService:
             "- They have already been greeted and told that you are an AI. Do not greet them again.",
         ]
         if call.purpose:
-            lines.append(f"- Reason for the call: {call.purpose}")
+            lines.append(f"- Reason for the call: {call.purpose.rstrip('. ')}. If they ask why you are calling, say this plainly.")
+        elif call.direction is CallDirection.OUTBOUND:
+            lines.append("- If they ask why you are calling, say plainly that it is to tell them about our products.")
         if self.handoff_targets:
             lines.append("- A human colleague can take over. If you cannot help, offer it: the customer only has to say "
                          "\"talk to a person\".")

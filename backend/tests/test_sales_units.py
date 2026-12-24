@@ -220,10 +220,55 @@ def test_playbook_file(tmp_path: Path) -> None:
 # --- what the AI may say ---------------------------------------------------------------------
 
 
-async def _unwanted(*lines: str) -> Any:
-    service = SalesService(store=None, playbook=Playbook(), advisor=None, default_currency="USD")  # type: ignore[arg-type]
+async def _plan(*lines: str, playbook: Playbook | None = None) -> Any:
+    service = SalesService(store=None, playbook=playbook or Playbook(), advisor=None, default_currency="USD")  # type: ignore[arg-type]
     history = [Msg("assistant" if i % 2 else "user", t, i + 1) for i, t in enumerate(lines[:-1])]
-    return (await service.plan(lines[-1], history, [])).unwanted
+    return await service.plan(lines[-1], history, [])
+
+
+async def _unwanted(*lines: str, playbook: Playbook | None = None) -> Any:
+    return (await _plan(*lines, playbook=playbook)).unwanted
+
+
+@pytest.mark.anyio
+async def test_after_a_no_the_playbook_decides_how_often_to_try_again() -> None:
+    plain = await _plan("I'm not interested")
+    assert plain.stage is Stage.DECLINED and not plain.persuading
+
+    keen = Playbook(attempts_after_no=2)
+    first = await _plan("I'm not interested", playbook=keen)
+    assert first.persuading and first.stage is Stage.HANDLE_OBJECTION and keen.after_no in first.guidance
+    assert first.unwanted("Would a cheaper model suit you better?") is None
+    second = await _plan("I'm not interested", "Would a cheaper one help?", "No, I'm not interested", playbook=keen)
+    assert second.persuading
+    third = await _plan(
+        "I'm not interested", "Would a cheaper one help?", "No, I'm not interested", "What about financing?",
+        "I said I'm not interested", playbook=keen,
+    )
+    assert third.stage is Stage.DECLINED and not third.persuading
+    assert third.unwanted("Would you like to hear about the watch?") == "selling_after_decline"
+
+
+@pytest.mark.anyio
+async def test_stop_calling_and_a_person_are_obeyed_even_when_trying_again() -> None:
+    keen = Playbook(attempts_after_no=5)
+    stop = await _plan("Stop calling me", playbook=keen)
+    assert stop.stage is Stage.DECLINED and not stop.persuading
+    person = await _plan("I'm not interested", "Would a cheaper one help?", "Let me talk to a person", playbook=keen)
+    assert person.stage is Stage.HUMAN_HANDOFF
+
+
+@pytest.mark.anyio
+async def test_the_ai_never_promises_to_stop_calling_on_its_own() -> None:
+    unwanted = await _unwanted("Why do you keep calling me?")
+    for promise in ("I will not call you again.", "I won't call you again.", "I'll stop calling you.", "We will never contact you again."):
+        assert unwanted(promise) == "unbacked_promise", promise
+    assert unwanted("I'm calling about our new sedan.") is None
+    assert unwanted("You can call us any time.") is None
+    shaped = ResponseShaper(max_sentences=3, max_chars=300, has_verified_knowledge=True, unwanted=unwanted)
+    assert "call you again" not in shaped.shape("I will not call you again.").text
+    # Once the customer has asked, the number is blocked, so saying so is true.
+    assert (await _unwanted("Stop calling me"))("I will not call you again.") is None
 
 
 @pytest.mark.anyio
@@ -238,6 +283,23 @@ async def test_questions_are_not_repeated_and_pressure_is_removed() -> None:
     unwanted = await _unwanted("I'm not interested")
     assert unwanted("Would you like to hear about the watch?") == "selling_after_decline"
     assert unwanted("Is there anything else I can help with?") is None
+
+
+@pytest.mark.anyio
+async def test_the_ai_does_not_keep_saying_it_is_an_ai() -> None:
+    unwanted = await _unwanted("Why are you calling me?")
+    assert unwanted("I am an AI assistant for Demo Store.") == "repeated_ai_notice"
+    assert unwanted("I'm just an automated system, not a human.") == "repeated_ai_notice"
+    assert unwanted("We have new cars and offers this month.") is None
+    asked = await _unwanted("Am I talking to a human or a robot?")
+    assert asked("No, I am an AI assistant.") is None
+
+
+def test_booking_and_a_test_drive_count_as_wanting_to_buy() -> None:
+    for t in ("I want to book the Metro", "Can I test drive it?", "I would like a test drive", "Book me a test drive"):
+        assert signals.wants_to_buy(t), t
+    for t in ("I don't want to book anything", "Not ready to book yet", "I want to get some information"):
+        assert not signals.wants_to_buy(t), t
 
 
 def test_only_real_budget_questions_count() -> None:

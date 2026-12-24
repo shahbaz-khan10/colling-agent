@@ -66,6 +66,8 @@ class AssessmentData:
     has_signals: bool
 
 
+BUYER_FOLLOW_UP = "The customer wants to buy or book a test drive: call back to arrange it."
+
 @dataclass
 class Analytics:
     total_calls: int = 0
@@ -212,6 +214,13 @@ class SalesStore:
         ).first()
         lead.follow_up_required = request is not None
         lead.follow_up_reason = request.handoff_reason if request else None
+        if request is None and lead.status not in (LeadStatus.DO_NOT_CONTACT, LeadStatus.CONVERTED):
+            # The AI tells a buyer that the team will call back to complete it, so that call must be planned.
+            buying = [LeadAssessment.lead_id == lead.id, LeadAssessment.purchase_intent.is_(True)]
+            if lead.follow_up_resolved_at is not None:
+                buying.append(LeadAssessment.last_message_at > lead.follow_up_resolved_at)
+            if session.scalar(select(LeadAssessment.id).where(*buying).limit(1)) is not None:
+                lead.follow_up_required, lead.follow_up_reason = True, BUYER_FOLLOW_UP
 
     def _save_insights(self, conversation_id: uuid.UUID, insights: dict[str, Any]) -> LeadAssessment:
         with self._session_factory() as session:

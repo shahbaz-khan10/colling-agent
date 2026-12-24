@@ -136,6 +136,8 @@ def test_unknown_question_gets_an_honest_no_match_note(chat: Chat) -> None:
     system = _system(llm)
     assert "No catalogue product matches this question." in system
     assert "say you don't have that information" in system
+    # The catalogue is still named, so the model never claims that nothing is for sale.
+    assert f"- {AERO['name']}, Audio, $71.99" in system and "Never say that we have no products" in system
     assert r["knowledge"]["products"] == []
     assert r["guardrails"]["rules"] == ["price"] and "$15" not in r["reply"]["content"]
 
@@ -186,6 +188,17 @@ def test_follow_up_questions_stay_on_the_product_being_discussed(chat: Chat) -> 
     assert third["knowledge"]["products"][0] == studio["id"]
     assert "PRODUCT: Kbtest StudioMax Headphones" in _system(llm)
     assert "Stock: out of stock" in _system(llm)
+
+
+def test_a_question_about_another_product_leaves_the_last_one(chat: Chat) -> None:
+    aero = chat.product(AERO)
+    studio = chat.product(STUDIO)
+    llm = chat.install(["They are sport earbuds for running.", "Yes, the StudioMax has noise cancelling."])
+    first = chat.ask(f"Tell me about the {PREFIX} AeroRun.")
+    assert first["knowledge"]["products"][0] == aero["id"]
+    second = chat.ask("Over-ear headphones with noise cancelling for travel?", first["conversation_id"])
+    assert second["knowledge"]["products"][0] == studio["id"]
+    assert "PRODUCT: Kbtest StudioMax Headphones" in _system(llm)
 
 
 def test_unclear_question_asks_which_product(chat: Chat) -> None:

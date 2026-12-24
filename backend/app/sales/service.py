@@ -24,10 +24,28 @@ from app.sales import signals
 from app.sales.advisor import Advice, SalesAdvisor
 from app.sales.playbook import Objection, Playbook, Stage
 from app.sales.scoring import ProductFit, Score, score
-from app.sales.state import Evidence, MessageLike, NameFinder, SalesState, as_pending, next_stage, read
+from app.sales.state import Evidence, MessageLike, NameFinder, SalesState, as_pending, next_stage, persuading, read
 from app.sales.store import AssessmentData, SalesStore
 
 logger = get_logger("app.sales")
+
+# "I will not call you again" is true only once the number is blocked, which only the customer's request does.
+_NO_MORE_CALLS = re.compile(
+    r"\b(?:won'?t|will not|will never|never|not going to|no longer)\s+(?:\w+\s+)?(?:call|contact|bother|phone|ring)"
+    r"|\b(?:stop|quit)\s+(?:calling|contacting|bothering)\b|\bremove (?:you|your number)\b",
+    re.IGNORECASE,
+)
+# The greeting already says it is an AI; saying it again sounds robotic unless the customer asks.
+_SAYS_AI = re.compile(
+    r"\b(?:i am|i'm|as|i'm just|i am just)\s+(?:only\s+)?(?:an?\s+)?(?:\w+\s+){0,2}"
+    r"(?:ai|a\.i\.|artificial intelligence|automated (?:system|assistant)|virtual assistant|bot|robot|computer program)\b"
+    r"|\bnot a (?:real )?(?:human|person)\b",
+    re.IGNORECASE,
+)
+_ASKS_WHO = re.compile(
+    r"\b(?:human|robot|bot|real person|machine|computer|recording|recorded|ai|a\.i\.|artificial|automated|who (?:is|are) (?:this|you))\b",
+    re.IGNORECASE,
+)
 
 HUMAN_REPLY = (
     "Of course. I've noted that you'd like to speak with a person, and I won't go on with sales questions. "
@@ -102,16 +120,22 @@ class TurnPlan:
     reply: str | None = None  # a fixed answer; the model is not asked
     meta: dict[str, Any] = field(default_factory=dict)
     features: FeatureCheck | None = None
+    persuading: bool = False  # the customer said no, and the playbook allows another try
+    asked_who: bool = False  # the customer asked whether they talk to a person or a machine
 
     def unwanted(self, sentence: str) -> str | None:
         """Why this sentence of the reply must be left out, if it must."""
         if signals.pressures(sentence):
             return "pressure"
+        if self.state.stop_calling is None and _NO_MORE_CALLS.search(sentence.replace("’", "'")):
+            return "unbacked_promise"
+        if not self.asked_who and _SAYS_AI.search(sentence.replace("’", "'")):
+            return "repeated_ai_notice"
         if self.features is not None and self.features.wrong(sentence):
             return "unsupported_feature"
         if not sentence.rstrip().endswith("?"):
             return None
-        if self.state.declined and not signals.offers_anything_else(sentence):
+        if self.state.declined and not self.persuading and not signals.offers_anything_else(sentence):
             return "selling_after_decline"
         known = (set(self.state.asked) | self.state.knows) - {"confirm"}
         if len(sentence) <= 110 and signals.question_topics(sentence) & known:
@@ -155,6 +179,8 @@ class SalesService:
             score=result,
             snippets=shown,
             features=FeatureCheck(sheets, names, said),
+            persuading=persuading(state, self.playbook),
+            asked_who=bool(_ASKS_WHO.search(text)),
             guidance=self.guidance(state, stage, advice.fit),
             budget=state.budget.amount if state.budget else None,
             reply=HUMAN_REPLY if just_asked else None,
@@ -186,7 +212,9 @@ class SalesService:
         if stage is Stage.HANDLE_OBJECTION:
             for objection in s.open_objections[:2]:
                 times = next((o.times for o in s.objections if o.type is objection), 1)
-                if times > self.playbook.max_objection_replies:
+                if objection is Objection.NOT_INTERESTED and persuading(s, self.playbook):
+                    lines.append(f"- {self.playbook.after_no}")
+                elif times > self.playbook.max_objection_replies:
                     lines.append("- They have said this several times. Accept it, do not argue, and offer to end the conversation.")
                 else:
                     concern = objection.value.replace("_", " ")

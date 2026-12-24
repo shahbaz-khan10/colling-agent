@@ -24,6 +24,10 @@ os.environ["SALES_ANALYZE_AFTER_CALL"] = "false"  # it would use up scripted mod
 os.environ["TELEPHONY_PROVIDER"] = "none"
 # No background work on real customer data; the CRM tests call it themselves.
 os.environ["CRM_BACKGROUND"] = "false"
+# A business's own tuning in .env would change what the tests expect.
+os.environ["SALES_PLAYBOOK_FILE"] = ""
+os.environ["AI_PHONE_MAX_SENTENCES"] = "3"
+os.environ["AI_PHONE_MAX_CHARS"] = "350"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
