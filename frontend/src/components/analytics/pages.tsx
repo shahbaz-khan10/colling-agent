@@ -58,19 +58,19 @@ export function DashboardPage() {
           <>
             <PeriodNote period={period} compare />
             <dl className={tiles}>
-              <Tile label="Total calls" metric={m.total_calls} />
-              <Tile label="Answered calls" metric={m.answered_calls} />
-              <Tile label="Missed calls" metric={m.missed_calls} upIsGood={false} />
-              <Tile label="Failed calls" metric={m.failed_calls} upIsGood={false} />
-              <Tile label="Customers not reached" metric={m.not_reached_calls} upIsGood={false} />
-              <Tile label="Total call time" metric={m.talk_seconds} format={length} />
-              <Tile label="Total customers" metric={m.total_customers} />
-              <Tile label="New leads" metric={m.new_leads} />
-              <Tile label="Interested leads" metric={m.interested_leads} />
-              <Tile label="Qualified leads" metric={m.qualified_leads} />
-              <Tile label="Converted leads" metric={m.converted_leads} />
+              <Tile label="Total calls" metric={m.total_calls} icon="phone" accent="brand" />
+              <Tile label="Answered calls" icon="phone" accent="emerald" metric={m.answered_calls} />
+              <Tile label="Missed calls" icon="clock" accent="amber" metric={m.missed_calls} upIsGood={false} />
+              <Tile label="Failed calls" icon="close" accent="red" metric={m.failed_calls} upIsGood={false} />
+              <Tile label="Customers not reached" icon="users" accent="amber" metric={m.not_reached_calls} upIsGood={false} />
+              <Tile label="Total call time" icon="waveform" accent="sky" metric={m.talk_seconds} format={length} />
+              <Tile label="Total customers" icon="users" accent="sky" metric={m.total_customers} />
+              <Tile label="New leads" icon="target" accent="violet" metric={m.new_leads} />
+              <Tile label="Interested leads" icon="sparkles" accent="violet" metric={m.interested_leads} />
+              <Tile label="Qualified leads" icon="shield" accent="emerald" metric={m.qualified_leads} />
+              <Tile label="Converted leads" icon="chart" accent="emerald" metric={m.converted_leads} />
               <Tile
-                label="Confirmed sales" metric={m.confirmed_sales}
+                label="Confirmed sales" metric={m.confirmed_sales} icon="cart" accent="emerald"
                 note={confirmed_revenue.length ? money(confirmed_revenue) : "Only orders with a reference number"}
               />
             </dl>

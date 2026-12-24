@@ -424,7 +424,7 @@ export function LiveConversation() {
             value={voiceId}
             disabled={live || !voices}
             onChange={(e) => setVoiceId(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+            className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-2 py-1.5 text-sm"
           >
             {voices?.voices.map((v) => (
               <option key={v.id} value={v.id}>

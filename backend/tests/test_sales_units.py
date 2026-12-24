@@ -49,6 +49,7 @@ def talk(*lines: str) -> SalesState:
     [
         ("That's too expensive for me", [Objection.TOO_EXPENSIVE]),
         ("I can't afford that", [Objection.TOO_EXPENSIVE]),
+        ("Instead, your price is so high.", [Objection.TOO_EXPENSIVE]),
         ("It is not that expensive", []),
         ("I need some time to think", [Objection.NEEDS_TIME]),
         ("let me think about it", [Objection.NEEDS_TIME]),
@@ -377,3 +378,39 @@ def test_insights_without_a_real_quote_are_dropped() -> None:
     assert out["needs"] == [{"point": "Running", "quote": "earbuds for running"}]
     assert out["pain_points"] == out["preferences"] == out["concerns"] == []
     assert out["summary"] == "The customer wants running earbuds."
+
+
+def test_yes_to_a_test_drive_is_purchase_intent() -> None:
+    s = talk("Tell me about the AeroRun", "The AeroRun is light. Would you like to book a test drive?", "Yes, I said yes.")
+    assert s.purchase_intent and s.selected == A[0]
+    assert "confirm" in signals.question_topics("Would you like to come in for a test drive this week?")
+    s = talk("Tell me about the AeroRun", "The AeroRun is light. Would you like to book a test drive?", "No thanks")
+    assert s.purchase_intent is None
+
+
+
+@pytest.mark.anyio
+async def test_the_next_step_is_never_taken_for_another_products_feature() -> None:
+    from app.sales.advisor import Advice
+
+    sheets = [
+        FactSheet(A[0], A[1], "PRODUCT: AeroRun\n- Features: Light."),
+        FactSheet(B[0], B[1], "PRODUCT: PulseFit\n- FAQ: Visit our showroom team to arrange a demo."),
+    ]
+
+    class _Advisor:
+        async def name_finder(self) -> Any:
+            return names
+
+        async def advise(self, *_: Any) -> Advice:
+            return Advice()
+
+        async def sheets(self, _ids: list[str]) -> list[FactSheet]:
+            return sheets
+
+    playbook = Playbook(next_step="someone from our showroom team will call them back to arrange it.")
+    service = SalesService(store=None, playbook=playbook, advisor=_Advisor(), default_currency="USD")  # type: ignore[arg-type]
+    history = [Msg("user", "Tell me about the AeroRun", 1), Msg("assistant", "The AeroRun is light.", 2)]
+    plan = await service.plan("I'll take it", history, [])
+    assert plan.features is not None
+    assert not plan.features.wrong("The AeroRun is yours: our showroom team will call you back to arrange it.")

@@ -7,7 +7,7 @@ import { Icon } from "@/components/Icon";
 import { ProductsError, deleteDocument, importFile, searchKnowledge } from "@/lib/productsClient";
 import type { ImportResult, ImportRowError, KnowledgeDocument, Product, SearchResponse } from "@/types/products";
 
-const input = "w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
+const input = "w-full rounded-md border border-slate-300 bg-surface px-2 py-1.5 text-sm";
 
 export function ImportCard({
   products,

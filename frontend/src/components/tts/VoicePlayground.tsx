@@ -134,7 +134,7 @@ export function VoicePlayground() {
   }
 
   const state = health ? (health.ready ? "ok" : "error") : loadingStatus ? "checking" : "unknown";
-  const select = "w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
+  const select = "w-full rounded-md border border-slate-300 bg-surface px-2 py-1.5 text-sm";
 
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
@@ -172,7 +172,7 @@ export function VoicePlayground() {
                 role="tab"
                 aria-selected={source === s}
                 onClick={() => setSource(s)}
-                className={`rounded px-3 py-1 ${source === s ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}
+                className={`rounded px-3 py-1 ${source === s ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}
               >
                 {s === "text" ? "Speak my text" : "Speak the AI reply"}
               </button>

@@ -123,8 +123,15 @@ def test_rupee_prices_in_lakh_and_crore_are_checked_like_any_price() -> None:
     from app.ai.safety.guardrails import money_amounts
 
     facts = VerifiedFacts(prices=frozenset({Decimal("5499000"), Decimal("2650000"), Decimal("13500000")}))
-    for said in ("Rs 54 lakh 99 thousand", "Rs 26.5 lakh", "Rs 1 crore 35 lakh", "twenty six lakh fifty thousand rupees"):
+    for said in (
+        "Rs 54 lakh 99 thousand", "Rs 54 lakh, 99 thousand", "Rs 26.5 lakh", "Rs 1 crore 35 lakh",
+        "twenty six lakh fifty thousand rupees",
+    ):
         assert check_sentence(f"It costs {said}.", has_verified_knowledge=True, facts=facts) == [], said
     assert money_amounts("It costs Rs 54 lakh 99 thousand.") == [Decimal("5499000")]
     assert check_sentence("It costs Rs 60 lakh.", has_verified_knowledge=True, facts=facts) == ["price"]
+    # A wrong conversion said in words is caught too: 54 lakh 99 thousand is not "five lakh forty-nine thousand".
+    for wrong in ("It is Rs five lakh forty-nine thousand.", "It costs five lakh forty-nine thousand and has five seats."):
+        assert check_sentence(wrong, has_verified_knowledge=True, facts=facts) == ["price"], wrong
+    assert money_amounts("It is priced at one of the lowest levels.") == []
     assert money_amounts("It has a 2 thousand km service and does 16 km per litre.") == []

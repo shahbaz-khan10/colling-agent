@@ -340,3 +340,16 @@ def test_products_are_found_by_name_sku_or_distinctive_word() -> None:
 def test_keyword_search_works_without_embeddings() -> None:
     hits = _index().search("noise cancelling headphones", None, limit=5, min_score=0.5)
     assert len(hits) == 1 and "StudioMax" in hits[0].chunk.text and hits[0].vector_score is None
+
+
+def test_rupee_prices_are_given_ready_to_say() -> None:
+    from decimal import Decimal
+
+    from app.knowledge.facts import priced, spoken_money
+
+    assert spoken_money(Decimal(3890000), "PKR") == "Rs 38 lakh 90 thousand"
+    assert spoken_money(Decimal(13500000), "PKR") == "Rs 1 crore 35 lakh"
+    assert spoken_money(Decimal(250), "PKR") is None
+    assert spoken_money(Decimal(3890000), "USD") is None
+    assert priced(Decimal(2650000), "PKR") == "Rs 2,650,000 (say: Rs 26 lakh 50 thousand)"
+    assert priced(Decimal("71.99"), "USD") == "$71.99"

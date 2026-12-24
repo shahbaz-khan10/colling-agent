@@ -7,8 +7,8 @@ import { Empty } from "@/components/crm/ui";
 import type { Count } from "@/types/analytics";
 
 /** Checked for colour-blind readers; always used in this order. */
-export const COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"] as const;
-const GRID = "#e2e8f0";
+export const COLORS = ["#4f9dff", "#ff8a4c", "#2ee6b0", "#ffc53d"] as const;
+const GRID = "#1e2a45";
 const HEIGHT = 240;
 const PAD = { top: 12, right: 14, bottom: 26, left: 46 };
 
@@ -127,7 +127,7 @@ export function TimeChart<P extends { start: string }>({ title, points, series, 
                   </text>
                 ),
             )}
-            {shown !== null && <line x1={x(shown)} x2={x(shown)} y1={PAD.top} y2={PAD.top + plotH} stroke="#94a3b8" />}
+            {shown !== null && <line x1={x(shown)} x2={x(shown)} y1={PAD.top} y2={PAD.top + plotH} stroke="#5f6f91" />}
             {kind === "columns"
               ? values.map((row, i) => (
                   <Column key={points[i].start} row={row} x={x(i)} width={Math.min(24, Math.max(1, band * 0.7))} y={y} strong={shown === i} />
@@ -143,7 +143,7 @@ export function TimeChart<P extends { start: string }>({ title, points, series, 
         {hasData && shown !== null && (
           <div
             role="status"
-            className="pointer-events-none absolute top-2 z-10 whitespace-nowrap rounded-md border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg"
+            className="pointer-events-none absolute top-2 z-10 whitespace-nowrap rounded-md border border-slate-200 bg-surface px-3 py-2 text-xs shadow-lg"
             style={x(shown) > width / 2 ? { right: width - x(shown) + 12 } : { left: x(shown) + 12 }}
           >
             <p className="mb-1 text-slate-500">{dayLabel(points[shown].start, bucket, true)}</p>
@@ -162,7 +162,7 @@ export function TimeChart<P extends { start: string }>({ title, points, series, 
           <summary className="cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">Show as table</summary>
           <div className="relative mt-2 max-h-72 overflow-auto">
             <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-white text-slate-500">
+              <thead className="sticky top-0 bg-surface text-slate-500">
                 <tr>
                   {["Date", ...series.map((s) => s.label)].map((h) => (
                     <th key={h} scope="col" className="py-1.5 pr-4 font-medium">

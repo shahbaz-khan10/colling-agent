@@ -22,7 +22,7 @@ export function ChatComposer({
 
   return (
     <form
-      className="flex items-end gap-2 border-t border-slate-200 bg-white p-3"
+      className="flex items-end gap-2 border-t border-slate-200 bg-surface p-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (canSend) onSend();
@@ -51,7 +51,7 @@ export function ChatComposer({
         type="submit"
         aria-label="Send message"
         disabled={!canSend}
-        className="inline-flex h-[42px] items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-[42px] items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-500 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Icon name="send" className="h-4 w-4" />
         <span className="hidden sm:inline">Send</span>

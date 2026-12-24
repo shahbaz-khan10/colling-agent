@@ -1,12 +1,88 @@
 @import "tailwindcss";
 
+/*
+ * Dark theme. The whole app is styled with Tailwind's slate and status colours, so the theme
+ * redefines those scales for a dark background instead of rewriting every page:
+ *   - slate is reversed: 50-200 are dark surfaces and lines, 500-950 are ever lighter text.
+ *   - status colours (red, amber, emerald, ...): 50-200 are dark tints for badges and boxes,
+ *     700-900 are light shades for the text on them. 500/600 stay vivid for buttons and dots.
+ *   - "surface" is the colour of cards and panels; "white" stays white (text on buttons).
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    sans-serif;
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #e0e7ff;
-  --color-brand-600: #4f46e5;
-  --color-brand-700: #4338ca;
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+
+  --color-canvas: #070b16;
+  --color-surface: #0e1528;
+  --color-surface-raised: #131c33;
+
+  --color-slate-50: #0b1222;
+  --color-slate-100: #151f37;
+  --color-slate-200: #1e2a45;
+  --color-slate-300: #2a3858;
+  --color-slate-400: #5f6f91;
+  --color-slate-500: #8794b2;
+  --color-slate-600: #a0acc6;
+  --color-slate-700: #bcc6da;
+  --color-slate-800: #d6dded;
+  --color-slate-900: #edf1fa;
+  --color-slate-950: #ffffff;
+
+  --color-brand-50: #1a1840;
+  --color-brand-100: #252158;
+  --color-brand-300: #b4aaff;
+  --color-brand-400: #9a8cff;
+  --color-brand-500: #8273ff;
+  --color-brand-600: #6c5cf6;
+  --color-brand-700: #b4aaff;
+  --color-accent-400: #22d3ee;
+
+  --color-red-50: #2a1219;
+  --color-red-100: #3a1822;
+  --color-red-200: #5a2433;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fee2e2;
+
+  --color-rose-50: #2a1222;
+  --color-rose-100: #3a1830;
+  --color-rose-200: #5a2443;
+  --color-rose-700: #fda4af;
+  --color-rose-800: #fecdd3;
+
+  --color-amber-50: #2a2110;
+  --color-amber-100: #3a2d13;
+  --color-amber-200: #5a4517;
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+
+  --color-emerald-50: #0e2a22;
+  --color-emerald-100: #11372d;
+  --color-emerald-200: #175a46;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+
+  --color-sky-50: #0e2233;
+  --color-sky-100: #112f47;
+  --color-sky-200: #174f70;
+  --color-sky-700: #7dd3fc;
+  --color-sky-800: #bae6fd;
+  --color-sky-900: #e0f2fe;
+
+  --color-indigo-50: #171a3d;
+  --color-indigo-100: #1f2452;
+  --color-indigo-200: #2f3878;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-800: #c7d2fe;
+  --color-indigo-900: #e0e7ff;
+
+  --color-violet-50: #1f1638;
+  --color-violet-100: #291c4d;
+  --color-violet-200: #3d2a6b;
+  --color-violet-700: #c4b5fd;
+  --color-violet-800: #ddd6fe;
 }
 
 html,
@@ -14,6 +90,59 @@ body {
   height: 100%;
 }
 
+html {
+  color-scheme: dark;
+}
+
 body {
-  @apply bg-slate-50 font-sans text-slate-900 antialiased;
+  @apply bg-canvas font-sans text-slate-900 antialiased;
+  background-image:
+    radial-gradient(60rem 40rem at 85% -10%, rgb(108 92 246 / 0.14), transparent 60%),
+    radial-gradient(50rem 30rem at -10% 110%, rgb(34 211 238 / 0.08), transparent 60%);
+  background-attachment: fixed;
+}
+
+::selection {
+  background: rgb(108 92 246 / 0.45);
+  color: #fff;
+}
+
+/* Form controls follow the theme, including the ones pages style themselves. */
+input,
+select,
+textarea {
+  color-scheme: dark;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-slate-400);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
+}
+
+dialog {
+  background: var(--color-surface);
+  color: var(--color-slate-900);
+  border: 1px solid var(--color-slate-200);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(4px);
+}
+
+@layer components {
+  /* Glass panel: cards, tiles and bars. */
+  .panel {
+    @apply rounded-2xl border border-slate-200 bg-surface/80 shadow-[0_1px_0_0_rgb(255_255_255/0.03)_inset,0_10px_30px_-12px_rgb(0_0_0/0.6)] backdrop-blur-sm;
+  }
 }

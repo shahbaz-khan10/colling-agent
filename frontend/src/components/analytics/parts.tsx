@@ -7,7 +7,7 @@ import type { Query } from "@/components/analytics/filters";
 import { Card } from "@/components/Card";
 import { useAction } from "@/components/crm/hooks";
 import { Empty, Loading, Problem, plainButton, words } from "@/components/crm/ui";
-import { Icon } from "@/components/Icon";
+import { Icon, type IconName } from "@/components/Icon";
 import { CrmError } from "@/lib/crmClient";
 import type { Funnel, Metric, Money, Period } from "@/types/analytics";
 
@@ -24,15 +24,38 @@ export const money = (amounts: Money[]) =>
   amounts.map((m) => `${m.currency} ${m.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`).join(" + ");
 
 /** One figure. With `metric` also the change since the period before; `upIsGood` decides its colour. */
-export function Tile({ label, value, note, metric, upIsGood = true, format = count }: {
+const TILE_TONES = {
+  brand: "bg-brand-600/15 text-brand-300 ring-brand-500/25",
+  sky: "bg-sky-50 text-sky-700 ring-sky-200",
+  emerald: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  amber: "bg-amber-50 text-amber-700 ring-amber-200",
+  red: "bg-red-50 text-red-700 ring-red-200",
+  violet: "bg-violet-50 text-violet-700 ring-violet-200",
+} as const;
+
+export type TileTone = keyof typeof TILE_TONES;
+
+export function Tile({ label, value, note, metric, upIsGood = true, format = count, icon, accent = "brand" }: {
   label: string; value?: string; note?: string; metric?: Metric; upIsGood?: boolean; format?: (value: number) => string;
+  icon?: IconName; accent?: TileTone;
 }) {
   const change = metric?.change_percent ?? null;
   const tone = !change ? "text-slate-700" : change > 0 === upIsGood ? "text-emerald-700" : "text-red-700";
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <dt className="text-sm text-slate-600">{label}</dt>
-      <dd className="mt-1 text-2xl font-semibold text-slate-900">{value ?? (metric ? format(metric.value) : "")}</dd>
+    <div className="panel group relative overflow-hidden p-4 transition hover:border-brand-500/40">
+      <span
+        className="pointer-events-none absolute -right-10 -top-10 h-24 w-24 rounded-full bg-brand-600/10 blur-2xl transition group-hover:bg-brand-600/20"
+        aria-hidden="true"
+      />
+      <dt className="flex items-start justify-between gap-2 text-xs font-medium uppercase tracking-wider text-slate-500">
+        {label}
+        {icon && (
+          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${TILE_TONES[accent]}`}>
+            <Icon name={icon} className="h-4 w-4" />
+          </span>
+        )}
+      </dt>
+      <dd className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{value ?? (metric ? format(metric.value) : "")}</dd>
       {metric && (
         <dd className="mt-1 text-xs text-slate-500">
           {metric.previous === null ? (

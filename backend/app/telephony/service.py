@@ -509,8 +509,8 @@ class CallService:
         elif call.direction is CallDirection.OUTBOUND:
             lines.append("- If they ask why you are calling, say plainly that it is to tell them about our products.")
         if self.handoff_targets:
-            lines.append("- A human colleague can take over. If you cannot help, offer it: the customer only has to say "
-                         "\"talk to a person\".")
+            lines.append("- A human colleague can take over, but only offer it if the customer asks for a person or is "
+                         "clearly upset with you, and at most once in the call. Otherwise keep helping them yourself.")
         if call.handoff is HandoffStatus.FAILED:
             lines.append("- No colleague could answer just now. Do not offer it again.")
         return "\n".join(lines)

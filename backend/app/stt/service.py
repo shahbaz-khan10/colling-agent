@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import anyio
@@ -42,6 +42,20 @@ class STTService:
     def __init__(self, provider: STTProvider, settings: Settings) -> None:
         self.provider = provider
         self.settings = settings
+        # Returns the names of the products on sale, so live speech hears them right. Set at startup.
+        self.vocabulary: Callable[[], Awaitable[list[str]]] | None = None
+
+    async def _prompt(self) -> str | None:
+        names: list[str] = []
+        if self.vocabulary is not None:
+            try:
+                names = await self.vocabulary()
+            except Exception:  # speech must work without the catalogue
+                logger.warning("The product names for speech recognition could not be read", exc_info=True)
+        text = self.settings.stt_prompt.strip()
+        if names:
+            text = f"{text} Our products: {', '.join(names)}.".strip()
+        return text[:900] or None
 
     @property
     def max_bytes(self) -> int:
@@ -104,7 +118,7 @@ class STTService:
 
     async def transcribe_samples(self, samples: Any, *, language: str | None = None) -> TranscriptionResult:
         """Transcribe 16 kHz mono float32 audio held in memory (one live utterance)."""
-        options = self.options(language)
+        options = replace(self.options(language), prompt=await self._prompt())
         started = time.perf_counter()
         result = await self.provider.transcribe_samples(samples, options)
         logger.info(

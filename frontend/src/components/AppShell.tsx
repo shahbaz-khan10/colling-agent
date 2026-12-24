@@ -21,15 +21,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <StatusProvider>
       <div className="min-h-full">
         {/* Desktop sidebar */}
-        <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200 bg-white lg:block">
+        <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200/70 bg-surface/70 backdrop-blur-xl lg:block">
           <Sidebar />
         </aside>
 
         {/* Mobile drawer */}
         {mobileOpen && (
           <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
-            <div className="absolute inset-0 bg-slate-900/40" onClick={() => setMobileOpen(false)} />
-            <aside className="absolute inset-y-0 left-0 w-64 bg-white shadow-xl">
+            <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+            <aside className="absolute inset-y-0 left-0 w-64 border-r border-slate-200 bg-surface shadow-2xl">
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
@@ -46,7 +46,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex min-h-full flex-col lg:pl-64">
           <Topbar onMenuClick={() => setMobileOpen(true)} />
           <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-            <div className="mx-auto max-w-6xl">{children}</div>
+            <div className="mx-auto max-w-7xl">{children}</div>
           </main>
         </div>
       </div>

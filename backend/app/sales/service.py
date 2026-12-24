@@ -19,7 +19,7 @@ from typing import Any
 from app.ai.knowledge import KnowledgeSnippet
 from app.core.logging import get_logger
 from app.ai.safety import money_amounts
-from app.knowledge.facts import FactSheet, money
+from app.knowledge.facts import FactSheet, money, spoken_money
 from app.sales import signals
 from app.sales.advisor import Advice, SalesAdvisor
 from app.sales.playbook import Objection, Playbook, Stage
@@ -90,7 +90,8 @@ class FeatureCheck:
         sheet = self._facts.get(self._about or "")
         if sheet is None or sheet.price is None or not money_amounts(sentence):
             return None
-        return f"The price of the {sheet.name} is {money(sheet.price, sheet.currency)}."
+        said = spoken_money(sheet.price, sheet.currency) or money(sheet.price, sheet.currency)
+        return f"The price of the {sheet.name} is {said}."
 
     def wrong(self, sentence: str) -> bool:
         named = [pid for pid, _ in self._find(sentence)]
@@ -173,6 +174,8 @@ class SalesService:
         relevant = dict.fromkeys([*list(state.discussed)[-4:], *(x.product_id for x in shown if x.product_id)])
         sheets = await self.advisor.sheets(list(relevant)) if self.advisor else []
         said = " ".join([*(m.content for m in history if str(getattr(m, "role", "")).endswith(("user", "USER"))), text])
+        # The next step and the persuasion advice are ours to say, whichever product the customer chose.
+        said = f"{said} {self.playbook.next_step} {self.playbook.after_no}"
         return TurnPlan(
             state=state,
             stage=stage,

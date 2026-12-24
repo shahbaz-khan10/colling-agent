@@ -50,7 +50,7 @@ function HealthCard({
 }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-sm"
+      className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-slate-200 bg-surface px-5 py-3 text-sm"
       data-testid="knowledge-health"
     >
       {failed && <span className="text-red-700">Could not read the knowledge status from the backend.</span>}

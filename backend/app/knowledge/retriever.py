@@ -23,7 +23,7 @@ from typing import Any
 from app.ai.knowledge import KnowledgeSnippet
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.knowledge.facts import money
+from app.knowledge.facts import priced
 from app.knowledge.index import Hit, VectorIndex
 from app.knowledge.service import KnowledgeService, chunk_source
 from app.knowledge.text import mask_money
@@ -213,7 +213,7 @@ class ProductKnowledgeRetriever:
             if sheet.category:
                 parts.append(sheet.category)
             if sheet.price_quotable and sheet.price is not None:
-                parts.append(money(sheet.price, sheet.currency))
+                parts.append(priced(sheet.price, sheet.currency))
                 prices.append(sheet.price)
             if sheet.available is False:
                 parts.append("not available now")

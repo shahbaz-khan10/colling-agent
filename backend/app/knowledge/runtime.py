@@ -54,3 +54,9 @@ def get_knowledge_service(request: Request) -> KnowledgeService:
 
 
 KnowledgeServiceDep = Annotated[KnowledgeService, Depends(get_knowledge_service)]
+
+
+async def product_names(service: KnowledgeService, limit: int = 30) -> list[str]:
+    """The names of the products on sale, for speech recognition."""
+    index = await service.index()
+    return sorted({p.name for p in index.products.values()})[:limit]

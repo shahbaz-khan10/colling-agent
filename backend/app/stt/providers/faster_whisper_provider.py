@@ -264,6 +264,7 @@ class FasterWhisperProvider(STTProvider):
             vad_filter=options.vad_filter,
             # Prevents a mistake in one segment from repeating through long audio.
             condition_on_previous_text=False,
+            initial_prompt=options.prompt or None,
         )
         segments: list[Segment] = []
         for seg in segments_iter:  # decoding happens while iterating

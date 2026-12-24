@@ -228,7 +228,7 @@ export function SpeechPlayground() {
               <select
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                className="w-full rounded-md border border-slate-300 bg-surface px-2 py-1.5 text-sm"
               >
                 <option value="default">Default ({health?.language ?? "en"})</option>
                 <option value="en">English</option>
@@ -240,7 +240,7 @@ export function SpeechPlayground() {
               <select
                 value={conversationId}
                 onChange={(e) => setConversationId(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                className="w-full rounded-md border border-slate-300 bg-surface px-2 py-1.5 text-sm"
               >
                 <option value={NEW_CONVERSATION}>New conversation</option>
                 {conversations.map((c) => (
@@ -263,7 +263,7 @@ export function SpeechPlayground() {
                 <select
                   value={mode}
                   onChange={(e) => setMode(e.target.value as ResponseMode)}
-                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm"
+                  className="rounded-md border border-slate-300 bg-surface px-2 py-1 text-sm"
                 >
                   <option value="phone">Phone</option>
                   <option value="chat">Chat</option>

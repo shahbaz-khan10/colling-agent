@@ -250,7 +250,7 @@ class ConversationService:
         if outcome.guardrail_triggered:
             logger.warning(
                 "Guardrail replaced part of a reply",
-                extra={"conversation_id": str(conversation_id), "rules": outcome.triggered_rules},
+                extra={"conversation_id": str(conversation_id), "rules": outcome.triggered_rules, "blocked": outcome.blocked},
             )
 
     # --- public API -----------------------------------------------------------------

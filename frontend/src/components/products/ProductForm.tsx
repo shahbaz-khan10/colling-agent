@@ -110,7 +110,7 @@ function toInput(d: Draft): { body: ProductInput; problems: string[] } {
   return { body, problems };
 }
 
-const input = "w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
+const input = "w-full rounded-md border border-slate-300 bg-surface px-2 py-1.5 text-sm";
 const label = "mb-1 block text-sm font-medium text-slate-700";
 const hint = "mt-1 text-xs text-slate-500";
 
@@ -154,14 +154,14 @@ export function ProductForm({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 sm:p-8">
+    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:p-8">
       <form
         onSubmit={save}
         role="dialog"
         aria-modal="true"
         aria-label={product ? `Edit ${product.name}` : "Add product"}
         data-testid="product-form"
-        className="w-full max-w-3xl rounded-lg bg-white shadow-xl"
+        className="w-full max-w-3xl rounded-lg bg-surface shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h2 className="text-sm font-semibold text-slate-900">{product ? `Edit ${product.name}` : "Add product"}</h2>

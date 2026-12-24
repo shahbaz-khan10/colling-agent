@@ -6,11 +6,12 @@ import { useEffect, useRef } from "react";
 import { Icon } from "@/components/Icon";
 import type { CustomerRef } from "@/types/crm";
 
-export const input = "w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm";
+export const input =
+  "w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30";
 export const button =
-  "inline-flex items-center justify-center gap-2 rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-brand-600 to-brand-500 px-3.5 py-2 text-sm font-semibold text-white shadow-[0_6px_20px_-6px_rgb(108_92_246/0.7)] transition hover:brightness-110 disabled:opacity-50";
 export const plainButton =
-  "inline-flex items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-100/60 px-3.5 py-2 text-sm font-medium text-slate-800 transition hover:border-slate-400 hover:bg-slate-100 disabled:opacity-50";
 
 export const words = (value: string) => {
   const text = value.replaceAll("_", " ");
@@ -52,7 +53,7 @@ const TONES: Record<string, string> = {
 
 export function Pill({ value }: { value: string }) {
   return (
-    <span className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${TONES[value] ?? "bg-slate-100 text-slate-700"}`}>
+    <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ring-white/5 ${TONES[value] ?? "bg-slate-100 text-slate-700"}`}>
       {words(value)}
     </span>
   );
@@ -82,7 +83,7 @@ export function Empty({ children }: { children: React.ReactNode }) {
 
 export function Problem({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div role="alert" className="flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+    <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
       <span className="break-words">{message}</span>
       {onRetry && (
         <button type="button" onClick={onRetry} className="shrink-0 font-medium underline">
@@ -139,7 +140,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         e.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-[90vh] w-[min(36rem,calc(100vw-2rem))] overflow-y-auto rounded-lg p-0 shadow-xl backdrop:bg-slate-900/40"
+      className="m-auto max-h-[90vh] w-[min(36rem,calc(100vw-2rem))] overflow-y-auto rounded-lg p-0 shadow-xl backdrop:bg-black/60"
     >
       <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
         <h2 className="text-sm font-semibold text-slate-900">{title}</h2>

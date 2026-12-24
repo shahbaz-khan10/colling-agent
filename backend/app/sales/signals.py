@@ -45,6 +45,7 @@ _OBJECTIONS: dict[Objection, re.Pattern[str]] = {
         r"|\b(?:is|are|'s|'re|sounds|seems|looks|that|it) (?:expensive|pricey|overpriced)\b|\bthat's too much\b"
         r"|\b(?:can't|cannot|can not|couldn't) afford\b|\b(?:over|above|out of|beyond) my budget\b"
         r"|\bcosts? too much\b|\bmore than i (?:can|want to|wanted to) (?:spend|pay)\b|\btoo high\b"
+        r"|\b(?:price|prices|cost|it|that)(?: is|'s| are| seems| looks)? (?:so|very|really|quite|way too) high\b"
     ),
     Objection.MUST_CONSULT: _re(
         r"\b(?:discuss|talk|speak|check|ask|consult)(?: (?:it|this|that))?(?: over)?(?: (?:with|to|about it with))? "
@@ -347,7 +348,8 @@ _TOPICS: dict[str, re.Pattern[str]] = {
     ),
     "timeline": _re(r"\b(?:when (?:do|would|are|did) you (?:\w+ )?(?:need|want|plan\w*|like|hop\w*|look\w*)|how soon|by when)\b"),
     "confirm": _re(
-        r"\b(?:would you like to|do you want to|shall (?:we|i)|ready to|want me to)\b[^?]{0,40}\b(?:order|buy|go ahead|go with|purchase|take|proceed)\b"
+        r"\b(?:would you like to|do you want to|shall (?:we|i)|ready to|want me to|interested in)\b[^?]{0,40}"
+        r"\b(?:order|buy|go ahead|go with|purchase|take|proceed|book|booking|reserve|test[- ]drive|visit|come (?:in|by|to))\b"
     ),
 }
 

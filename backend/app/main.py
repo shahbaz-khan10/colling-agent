@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.runtime import register_ai_exception_handlers, start_runtime
 from app.crm.runtime import start_crm_runtime
-from app.knowledge.runtime import start_knowledge_runtime
+from app.knowledge.runtime import product_names, start_knowledge_runtime
 from app.stt.runtime import add_upload_limit, register_stt_exception_handlers, start_stt_runtime
 from app.realtime.runtime import start_realtime_runtime
 from app.telephony.runtime import start_telephony_runtime
@@ -46,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         knowledge_runtime = await start_knowledge_runtime(app, settings)
         ai_runtime = await start_runtime(app, settings, knowledge=knowledge_runtime.retriever)
         stt_runtime = await start_stt_runtime(app, settings)
+        stt_runtime.service.vocabulary = lambda: product_names(knowledge_runtime.service)
         tts_runtime = await start_tts_runtime(app, settings)
         realtime_runtime = await start_realtime_runtime(app, settings)
         telephony_runtime = await start_telephony_runtime(app, settings)

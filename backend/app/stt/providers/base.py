@@ -57,6 +57,8 @@ class TranscriptionOptions:
     beam_size: int
     vad_filter: bool
     max_duration_s: float = 600.0
+    # Words the speaker is likely to say (product names, sales terms), so they are recognised.
+    prompt: str | None = None
 
 
 @dataclass(frozen=True)

@@ -36,6 +36,27 @@ def money(amount: Decimal, currency: str) -> str:
     return f"{symbol}{text}" if symbol else f"{text} {currency}"
 
 
+def spoken_money(amount: Decimal, currency: str) -> str | None:
+    """Rupee amounts the way they are said: "Rs 38 lakh 90 thousand". None where that is not the custom.
+    Small models get the conversion wrong, so it is done here and given to them ready to say."""
+    if currency not in ("PKR", "INR") or amount < 100_000 or amount != amount.to_integral_value():
+        return None
+    value, parts = int(amount), []
+    for size, word in ((10_000_000, "crore"), (100_000, "lakh"), (1000, "thousand")):
+        if value >= size:
+            parts.append(f"{value // size:,} {word}")
+            value %= size
+    if value:
+        parts.append(str(value))
+    return "Rs " + " ".join(parts)
+
+
+def priced(amount: Decimal, currency: str) -> str:
+    """The price as written, plus how to say it where that differs."""
+    said = spoken_money(amount, currency)
+    return f"{money(amount, currency)} (say: {said})" if said else money(amount, currency)
+
+
 def _day(value: datetime) -> str:
     return value.strftime("%Y-%m-%d")
 
@@ -89,7 +110,7 @@ def build_fact_sheet(
         sheet.price_quotable = True
         sheet.price = product.price
         sheet.prices.append(product.price)
-        lines.append(f"- Price: {money(product.price, currency)} (confirmed {_day(product.price_updated_at)}).")
+        lines.append(f"- Price: {priced(product.price, currency)} (confirmed {_day(product.price_updated_at)}).")
 
     # Offers: only those valid today.
     current: list[Offer] = []
@@ -110,14 +131,14 @@ def build_fact_sheet(
             if sheet.price_quotable and product.price is not None:
                 final = (product.price * (100 - offer.discount_percent) / 100).quantize(_CENT, ROUND_HALF_UP)
                 sheet.prices.append(final)
-                parts.append(f"price after the offer {money(final, currency)}")
+                parts.append(f"price after the offer {priced(final, currency)}")
         elif offer.discount_amount is not None:
             parts.append(f"{money(offer.discount_amount, currency)} off")
             sheet.prices.append(offer.discount_amount)
             if sheet.price_quotable and product.price is not None:
                 final = max(product.price - offer.discount_amount, Decimal(0))
                 sheet.prices.append(final)
-                parts.append(f"price after the offer {money(final, currency)}")
+                parts.append(f"price after the offer {priced(final, currency)}")
         if sheet.price is not None and len(sheet.prices) > before:
             sheet.price = min(sheet.price, sheet.prices[-1])  # the price after this offer
         if offer.description:

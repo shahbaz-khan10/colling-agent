@@ -222,13 +222,13 @@ export function Playground() {
   return (
     <div className="flex flex-col gap-4 lg:h-[calc(100vh-12rem)] lg:flex-row">
       {/* History (desktop) */}
-      <aside className="hidden w-64 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:flex">
+      <aside className="hidden w-64 shrink-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-surface lg:flex">
         <div className="border-b border-slate-200 px-3 py-3">
           <button
             type="button"
             onClick={newConversation}
             disabled={sending}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50"
           >
             <Icon name="plus" className="h-4 w-4" />
             New conversation
@@ -238,7 +238,7 @@ export function Playground() {
       </aside>
 
       {/* Chat */}
-      <section className="flex min-h-[70vh] flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white lg:min-h-0">
+      <section className="flex min-h-[70vh] flex-1 flex-col overflow-hidden rounded-lg border border-slate-200 bg-surface lg:min-h-0">
         <header className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <ModelStatus health={health} loading={healthLoading} />
           <div className="flex flex-wrap items-center gap-2">
@@ -251,7 +251,7 @@ export function Playground() {
                   onClick={() => setMode(m)}
                   title={conversationId ? "The mode is fixed once a conversation starts" : undefined}
                   className={`rounded px-2.5 py-1 font-medium capitalize disabled:cursor-not-allowed ${
-                    activeMode === m ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+                    activeMode === m ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >
                   {m === "phone" ? "Phone call" : "Text chat"}
@@ -298,7 +298,7 @@ export function Playground() {
         <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto bg-slate-50 p-4" aria-live="polite">
           {items.length === 0 ? (
             <div className="mx-auto max-w-md py-12 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-white text-slate-500 ring-1 ring-slate-200">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-surface text-slate-500 ring-1 ring-slate-200">
                 <Icon name="chat" className="h-6 w-6" />
               </div>
               <h2 className="mt-4 text-base font-semibold text-slate-900">Talk to the AI sales assistant</h2>

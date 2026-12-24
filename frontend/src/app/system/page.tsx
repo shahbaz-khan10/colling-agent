@@ -25,7 +25,7 @@ export default function SystemPage() {
             <li key={item.href}>
               <Link
                 href={item.href}
-                className="flex h-full gap-4 rounded-lg border border-slate-200 bg-white p-4 hover:border-slate-300 hover:bg-slate-50"
+                className="flex h-full gap-4 rounded-lg border border-slate-200 bg-surface p-4 hover:border-slate-300 hover:bg-slate-50"
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600">
                   <Icon name={item.icon} />

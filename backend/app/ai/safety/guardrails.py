@@ -137,6 +137,10 @@ _WORDS = rf"(?:(?:{_NUM_WORD})\b(?:[\s-]+(?:and\s+)?(?:{_NUM_WORD})\b)*)"
 _MONEY_WORDS = re.compile(
     rf"\b({_WORDS})\s+{_CURRENCY_WORD}\b(?:\s+(?:and\s+)?({_WORDS})(?:\s+cents?)?)?", re.I
 )
+_MONEY_PREFIX_WORDS = re.compile(
+    rf"(?:[$£€₹]|\b(?:rs\.?|pkr|usd|gbp|eur|inr)\s?)\s?({_WORDS})|\b(?:costs?|priced at|price is|sells? for)\s+({_WORDS})",
+    re.I,
+)
 _PERCENT = re.compile(rf"\b({_NUMBER}|{_WORDS})\s?(?:%|percent)", re.I)
 _DISCOUNT_WORDS = re.compile(r"\b(?:off|discount\w*|sale|save|saving|offer|deal|promo\w*|coupon)\b", re.I)
 _OFFER_CLAIM = re.compile(r"\b(?:discount\w*|on sale|promotion|promo|coupon|special offer|% off|percent off)\b", re.I)
@@ -188,7 +192,9 @@ def number_from_text(text: str) -> Decimal | None:
 
 _DIGIT_SCALES = {"crore": 10_000_000, "million": 1_000_000, "lakh": 100_000, "lac": 100_000, "thousand": 1000, "hundred": 100}
 _SCALED = re.compile(
-    rf"\b({_NUMBER})\s?(crore|million|lakh|lac|thousand)\b(?:\s+(?:and\s+)?({_NUMBER})\s?(lakh|lac|thousand|hundred)?\b)?",
+    # "38 lakh, 90 thousand": a comma may part the two, but then the second needs its own scale.
+    rf"\b({_NUMBER})\s?(crore|million|lakh|lac|thousand)\b"
+    rf"(?:\s+(?:and\s+)?({_NUMBER})\s?(lakh|lac|thousand|hundred)?\b|,\s+(?:and\s+)?({_NUMBER})\s?(lakh|lac|thousand|hundred)\b)?",
     re.I,
 )
 
@@ -201,7 +207,8 @@ def _expand_scales(sentence: str) -> str:
         if first is None:
             return m.group(0)
         value = first * scale
-        rest, rest_scale = m.group(3), _DIGIT_SCALES.get((m.group(4) or "").lower(), 1)
+        rest = m.group(3) or m.group(5)
+        rest_scale = _DIGIT_SCALES.get((m.group(4) or m.group(6) or "").lower(), 1)
         if rest is not None:
             if rest_scale >= scale or (v := _to_decimal(rest)) is None:
                 return m.group(0)
@@ -225,6 +232,11 @@ def money_amounts(sentence: str) -> list[Decimal]:
             found.append(v)
     for m in _MONEY_VERB.finditer(sentence):
         if (v := _to_decimal(m.group(1))) is not None:
+            found.append(v)
+    for m in _MONEY_PREFIX_WORDS.finditer(sentence):  # "Rs three lakh eighty-nine thousand"
+        v = _words_to_number(m.group(1) or m.group(2))
+        # After "costs" only a real amount counts: "priced at one of the lowest levels" is not a price.
+        if v is not None and (m.group(1) or v >= 100):
             found.append(v)
     for m in _MONEY_WORDS.finditer(sentence):
         whole = _words_to_number(m.group(1))
@@ -341,6 +353,8 @@ class PolicyOutcome:
 
     # Why sentences were left out (repeated question, pressure).
     left_out: list[str] = field(default_factory=list)
+    # The sentence a claim check stopped, so the log shows what was wrong with it.
+    blocked: str | None = None
 
     @property
     def guardrail_triggered(self) -> bool:
@@ -381,6 +395,7 @@ class ResponseShaper:
         self._emitted: list[str] = []
         self._chars = 0
         self.triggered_rules: list[str] = []
+        self.blocked: str | None = None
         self.truncated = False
         self.stopped = False
 
@@ -395,6 +410,7 @@ class ResponseShaper:
         )
         if rules:
             self.triggered_rules = rules
+            self.blocked = sentence[:300]
             self.stopped = True
             return [VERIFICATION_RESPONSE]
         if self.unwanted is not None and (why := self.unwanted(sentence)):
@@ -449,7 +465,8 @@ class ResponseShaper:
             tail = tail or [VERIFICATION_RESPONSE]
             self.triggered_rules = self.triggered_rules or ["empty_response"]
         return tail, PolicyOutcome(
-            text=text, triggered_rules=self.triggered_rules, truncated=self.truncated, left_out=self.left_out
+            text=text, triggered_rules=self.triggered_rules, truncated=self.truncated, left_out=self.left_out,
+            blocked=self.blocked,
         )
 
     def shape(self, text: str) -> PolicyOutcome:

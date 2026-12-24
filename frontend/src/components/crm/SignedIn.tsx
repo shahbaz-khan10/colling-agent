@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
-import { Card } from "@/components/Card";
 import { Field, Loading, Problem, button, input } from "@/components/crm/ui";
+import { Icon } from "@/components/Icon";
 import { CrmError, get, post } from "@/lib/crmClient";
 import type { Colleague, Reminders, User } from "@/types/crm";
 
@@ -91,7 +91,7 @@ export function SignedIn({ children }: { children: React.ReactNode }) {
         {open > 0 && reminders && (
           <Link
             href="/follow-ups"
-            className={`mr-auto rounded-md px-3 py-1.5 font-medium ${reminders.overdue ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}
+            className={`mr-auto inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${reminders.overdue ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}
           >
             {[
               reminders.overdue ? `${reminders.overdue} overdue` : "",
@@ -101,14 +101,27 @@ export function SignedIn({ children }: { children: React.ReactNode }) {
               .join(", ")}
           </Link>
         )}
-        <span>{user.full_name}</span>
-        <button type="button" onClick={() => void signOut()} className="font-medium text-brand-600 hover:underline">
+        <span className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-accent-400 text-[11px] font-bold text-white">
+            {initials(user.full_name)}
+          </span>
+          <span className="font-medium text-slate-800">{user.full_name}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:text-slate-900"
+        >
           Sign out
         </button>
       </div>
       {children}
     </SessionContext.Provider>
   );
+}
+
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 }
 
 function SignInForm({ onDone }: { onDone: (user: User) => void }) {
@@ -130,9 +143,16 @@ function SignInForm({ onDone }: { onDone: (user: User) => void }) {
   };
 
   return (
-    <Card title="Sign in" className="mx-auto max-w-sm">
-      <form onSubmit={submit} className="space-y-4">
-        <p className="text-sm text-slate-600">Please sign in to use this page.</p>
+    <div className="panel relative mx-auto mt-6 max-w-md overflow-hidden p-8 sm:mt-12">
+      <span className="pointer-events-none absolute -top-24 left-1/2 h-48 w-72 -translate-x-1/2 rounded-full bg-brand-600/25 blur-3xl" aria-hidden="true" />
+      <div className="relative mb-6 text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-accent-400 text-white shadow-[0_0_32px_-4px_rgb(108_92_246/0.8)]">
+          <Icon name="phone" className="h-5 w-5" />
+        </div>
+        <h2 className="mt-4 text-xl font-bold text-slate-950">Welcome back</h2>
+        <p className="mt-1 text-sm text-slate-500">Sign in to your sales console.</p>
+      </div>
+      <form onSubmit={submit} className="relative space-y-4">
         <Field label="E-mail address">
           <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className={input} />
         </Field>
@@ -143,10 +163,10 @@ function SignInForm({ onDone }: { onDone: (user: User) => void }) {
           />
         </Field>
         {error && <Problem message={error} />}
-        <button type="submit" disabled={busy} className={`${button} w-full`}>
+        <button type="submit" disabled={busy} className={`${button} w-full py-2.5`}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
-    </Card>
+    </div>
   );
 }

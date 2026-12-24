@@ -113,6 +113,13 @@ class Settings(BaseSettings):
     stt_language: str = Field(default="en", min_length=2, max_length=8)
     stt_beam_size: int = Field(default=5, ge=1, le=10)
     stt_vad_filter: bool = True
+    # Live calls: words given to the speech model up front so it hears them correctly. The names of the
+    # active products are added to it.
+    stt_prompt: str = Field(
+        default="A customer on a sales call asks about the price, features, stock, offers, financing, "
+        "instalments, booking, test drive, trade-in and delivery, in rupees, lakh and crore.",
+        max_length=600,
+    )
     # Where models are stored and looked up. Relative paths are resolved from
     # the repository root. Models are only downloaded by an explicit command.
     stt_model_dir: str = "models/stt"
