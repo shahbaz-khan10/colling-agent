@@ -145,6 +145,7 @@ def test_every_crm_endpoint_needs_a_login(office: Office) -> None:
         ("DELETE", f"/customers/{some}"), ("GET", f"/customers/{some}/timeline"), ("POST", f"/customers/{some}/notes"),
         ("GET", "/leads"), ("POST", "/leads"), ("GET", f"/leads/{some}"), ("PUT", f"/leads/{some}"), ("GET", "/calls"),
         ("GET", f"/calls/{some}"), ("GET", "/followups"), ("POST", "/followups"), ("PUT", f"/followups/{some}"), ("GET", "/reminders"),
+        ("GET", "/playbook"), ("POST", "/calls"), ("POST", f"/calls/{some}/hangup"),
     ]
     declared = {
         (method.upper(), path.removeprefix(API)) for path, ops in app.openapi()["paths"].items() if path.startswith(API) for method in ops

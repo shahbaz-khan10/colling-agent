@@ -15,6 +15,7 @@ from app.api.v1.endpoints import (
     system,
     telephony,
     tts,
+    workspace,
 )
 from app.auth.access import Access
 
@@ -33,6 +34,7 @@ api_router.include_router(telephony.router)
 api_router.include_router(sales.router)
 api_router.include_router(auth.router)
 api_router.include_router(crm.router)
+api_router.include_router(workspace.router)
 api_router.include_router(analytics.router)
 
 # Future phases register their routers here.

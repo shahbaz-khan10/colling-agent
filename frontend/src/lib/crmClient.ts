@@ -35,7 +35,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     }
     throw new CrmError(message, res.status, error?.code, error?.details);
   }
-  return (res.status === 204 ? undefined : await res.json()) as T;
+  const text = res.status === 204 ? "" : await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 /** `path` is below /api, for example "crm/customers". Empty parameters are left out. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Icon } from "@/components/Icon";
@@ -7,8 +8,12 @@ import { Sidebar } from "@/components/Sidebar";
 import { StatusProvider } from "@/components/StatusProvider";
 import { Topbar } from "@/components/Topbar";
 
+/** Pages with their own full-screen layout (their own sidebar and top bar). */
+const FULL_SCREEN = ["/live-calls"];
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -16,6 +21,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileOpen]);
+
+  if (FULL_SCREEN.includes(pathname)) return <StatusProvider>{children}</StatusProvider>;
 
   return (
     <StatusProvider>

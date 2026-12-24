@@ -16,6 +16,7 @@ interface Session {
   /** Show the sign-in form again when the session has ended. */
   expired: () => void;
   refreshReminders: () => void;
+  signOut: () => Promise<void>;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -27,7 +28,7 @@ export function useSession(): Session {
 }
 
 /** Shows its children to signed-in users, and the sign-in form to everyone else. */
-export function SignedIn({ children }: { children: React.ReactNode }) {
+export function SignedIn({ children, bare = false }: { children: React.ReactNode; bare?: boolean }) {
   const [user, setUser] = useState<User | null>(null);
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [reminders, setReminders] = useState<Reminders | null>(null);
@@ -82,8 +83,11 @@ export function SignedIn({ children }: { children: React.ReactNode }) {
     nameOf: (id) => (id === null ? "Nobody" : (colleagues.find((c) => c.id === id)?.full_name ?? "Former colleague")),
     expired: () => setState("out"),
     refreshReminders,
+    signOut,
   };
   const open = (reminders?.overdue ?? 0) + (reminders?.due_soon ?? 0);
+
+  if (bare) return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 
   return (
     <SessionContext.Provider value={session}>

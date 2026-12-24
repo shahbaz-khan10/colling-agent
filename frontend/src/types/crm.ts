@@ -91,6 +91,16 @@ export interface CallDetail extends Call {
   transcript: { role: "customer" | "agent"; text: string; at: string }[];
 }
 
+/** How the agent answers each objection, and what it offers as the next step. */
+export interface Playbook {
+  objections: { objection: string; reply: string }[];
+  after_no: string;
+  next_step: string;
+}
+
+/** Statuses of a call that is still going on. */
+export const ACTIVE_CALL_STATUSES = ["queued", "dialing", "ringing", "in_progress", "on_hold", "transferring", "transferred"];
+
 export type FollowUpStatus = "pending" | "completed" | "cancelled";
 export const FOLLOW_UP_KINDS = ["call", "email", "meeting", "other"] as const;
 

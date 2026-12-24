@@ -93,11 +93,11 @@ export const NAV_ITEMS: NavItem[] = [
     description: "Plan outbound calling campaigns, audiences and schedules.",
   },
   {
-    label: "Live Calls",
+    label: "Call Workspace",
     href: "/live-calls",
     icon: "phone",
     group: "Calls",
-    description: "Monitor calls that are in progress.",
+    description: "Call a lead with the AI agent and follow the conversation live.",
   },
   {
     label: "Call History",
@@ -140,7 +140,7 @@ export const NAV_ITEMS: NavItem[] = [
 const BUILT_ROUTES = new Set([
   "/", "/playground", "/speech", "/voice", "/conversation", "/products",
   "/customers", "/leads", "/follow-ups", "/call-history", "/settings",
-  "/sales", "/analytics", "/system",
+  "/sales", "/analytics", "/system", "/live-calls",
 ]);
 
 /** Modules that are still placeholders for later phases. */

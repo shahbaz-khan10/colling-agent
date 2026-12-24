@@ -5,7 +5,7 @@ import { forward, problem } from "@/lib/session";
 export const dynamic = "force-dynamic";
 
 /** Server-side proxy: /api/crm/<path> → backend /api/v1/crm/<path>, with the user's session. */
-const ALLOWED = /^(customers(\/[0-9a-f-]{36}(\/(timeline|notes))?)?|(leads|calls|followups)(\/[0-9a-f-]{36})?|reminders)$/i;
+const ALLOWED = /^(customers(\/[0-9a-f-]{36}(\/(timeline|notes))?)?|(leads|calls|followups)(\/[0-9a-f-]{36})?|calls\/[0-9a-f-]{36}\/hangup|reminders|playbook)$/i;
 
 async function proxy(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const path = (await ctx.params).path.join("/");
