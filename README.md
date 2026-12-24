@@ -1,3 +1,19 @@
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0B1220,55:0D9488,100:0F172A&height=190&section=header&text=AI%20SALES%20CALLING%20AGENT&fontSize=34&fontColor=ffffff&fontAlignY=38&animation=fadeIn" width="100%" alt="AI SALES CALLING AGENT project banner" />
+
+**Self-hosted voice AI and product knowledge platform**
+
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=500&size=16&duration=2800&pause=900&color=0D9488&center=true&vCenter=true&width=720&lines=Self-hosted%20voice%20AI%20and%20product%20knowledge%20platform;Open-source+project+%7C+Engineering+in+progress" alt="Animated project tagline" />
+
+[Repository](https://github.com/shahbaz-khan10/colling-agent) · [Issues](https://github.com/shahbaz-khan10/colling-agent/issues)
+
+</div>
+
+> An open-source, self-hosted voice-agent platform combining a FastAPI backend, local language and speech models, product knowledge, and CRM workflows. Real phone deployment requires separate telephony setup.
+
+---
+
 # AI Sales Calling Agent
 
 An open-source, self-hosted platform for an AI outbound sales calling agent.
