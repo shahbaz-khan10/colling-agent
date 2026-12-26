@@ -66,6 +66,8 @@ class FakeTelephony(TelephonyProvider):
         self.dialed: list[tuple[str, str]] = []
         self.dial_error: TelephonyError | None = None
         self.transfer_error: TelephonyError | None = None
+        # Hand-off phones known to be reachable (True) or not (False); missing = cannot tell.
+        self.reachable: dict[str, bool] = {}
         self.media_error: TelephonyError | None = None
         self.auto_play = True
         self.silent_hangup = False  # the provider never confirms the end
@@ -116,6 +118,9 @@ class FakeTelephony(TelephonyProvider):
         if self.transfer_error:
             raise self.transfer_error
         self.log.append(("transfer", call_id, target))
+
+    async def target_available(self, target: str) -> bool | None:
+        return self.reachable.get(target)
 
     async def start_recording(self, call_id: uuid.UUID, name: str) -> None:
         self.recordings[name] = b"RIFFfake"

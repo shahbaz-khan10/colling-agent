@@ -132,6 +132,37 @@ def test_asterisk_reports_an_incoming_caller_hanging_up(answered: bool) -> None:
     assert ended.outcome is (Outcome.COMPLETED if answered else Outcome.CANCELED)
 
 
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [({"state": "online"}, True), ({"state": "offline"}, False), ({"state": "unknown"}, None), (None, False)],
+)
+def test_asterisk_knows_whether_a_desk_phone_is_logged_in(answer: Any, expected: bool | None) -> None:
+    """ARI reports a PJSIP phone "offline" while no softphone is registered (ringing it would fail
+    with "Allocation failed"); a missing endpoint (404) cannot ring either."""
+    asked: list[str] = []
+
+    async def scenario() -> bool | None:
+        provider = AsteriskProvider(url="http://127.0.0.1:1", username="u", password="p", app="a")
+        provider._connected.set()
+
+        async def request(method: str, path: str, **params: Any) -> Any:
+            asked.append(f"{method} {path}")
+            return answer
+
+        provider._request = request  # type: ignore[method-assign]
+        return await provider.target_available("7002")
+
+    assert asyncio.run(scenario()) is expected
+    assert asked == ["GET /endpoints/PJSIP/7002"]
+
+
+def test_asterisk_does_not_guess_about_numbers_on_the_trunk() -> None:
+    provider = AsteriskProvider(url="http://127.0.0.1:1", username="u", password="p", app="a")
+    provider._connected.set()
+    assert asyncio.run(provider.target_available("+923001234567")) is None
+
+
 @pytest.mark.parametrize(
     "values",
     [

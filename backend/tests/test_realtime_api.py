@@ -422,9 +422,9 @@ def test_voice_turn_answers_from_the_product_catalogue(voice: tuple[TestClient, 
             second = c.until("ai_reply", turn=2)
             assert "$40" not in second["text"]  # invented price blocked before it is spoken
             c.until("state", state="listening", previous="ai_speaking")
-        system = fakes.llm.requests[0][0].content
+        system = "\n\n".join(m.content for m in fakes.llm.requests[0] if m.role == "system")
         assert f"PRODUCT: {PREFIX} AeroRun Earbuds" in system and "Price: $79.99" in system
-        assert "Price: $79.99" in fakes.llm.requests[1][0].content  # follow-up keeps the product
+        assert "Price: $79.99" in "\n\n".join(m.content for m in fakes.llm.requests[1] if m.role == "system")  # follow-up keeps the product
         spoken = " ".join(call[0] for call in fakes.tts.calls)
         assert "$40" not in spoken
     finally:

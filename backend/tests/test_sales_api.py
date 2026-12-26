@@ -79,7 +79,8 @@ class Shop:
     @property
     def prompt(self) -> str:
         assert self.llm is not None
-        return self.llm.requests[-1][0].content
+        # The fixed rules and this turn's knowledge (sent after the history) together.
+        return "\n\n".join(m.content for m in self.llm.requests[-1] if m.role == "system")
 
     def get(self, path: str, status: int = 200) -> dict[str, Any]:
         r = self.client.get(f"/api/v1/sales{path}", headers=HEADERS)

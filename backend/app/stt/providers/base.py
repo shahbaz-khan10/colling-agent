@@ -59,6 +59,9 @@ class TranscriptionOptions:
     max_duration_s: float = 600.0
     # Words the speaker is likely to say (product names, sales terms), so they are recognised.
     prompt: str | None = None
+    # Retry unsure audio at higher temperatures. Better for files; too slow for a live call,
+    # where one unsure utterance could otherwise take several seconds.
+    fallback: bool = True
 
 
 @dataclass(frozen=True)

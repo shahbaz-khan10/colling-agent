@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 import uuid
-from collections.abc import AsyncGenerator, Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
+from typing import Any
 
 import numpy as np
 
@@ -25,7 +30,37 @@ class STTTranscriber:
     async def transcribe(self, samples: np.ndarray) -> Transcript:
         result = await self._stt.transcribe_samples(samples, language=self._language)
         text = "" if result.no_speech else result.text.strip()
-        return Transcript(text=text, language=result.language, low_confidence=result.has_low_confidence)
+        unclear = bool(text) and unclear_result(result, self._stt.settings.stt_unclear_logprob)
+        if (folder := self._stt.settings.stt_capture_path) is not None:
+            await asyncio.to_thread(_capture, folder, samples, result, unclear)
+        return Transcript(
+            text=text, language=result.language, low_confidence=result.has_low_confidence, unclear=unclear
+        )
+
+
+def unclear_result(result: Any, threshold: float) -> bool:
+    """The words' log-probability, averaged over the segments by their length, is below
+    `threshold`: Whisper was guessing, so its text must not be answered as if it were heard."""
+    scored = [(max(s.end - s.start, 0.1), s.avg_logprob) for s in result.segments if s.avg_logprob is not None]
+    if not scored:
+        return False
+    weight = sum(w for w, _ in scored)
+    return sum(w * lp for w, lp in scored) / weight < threshold
+
+
+def _capture(folder: Path, samples: np.ndarray, result: Any, unclear: bool) -> None:
+    """One utterance as Whisper received it, with what it heard (consented test recordings only)."""
+    import soundfile as sf
+
+    folder.mkdir(parents=True, exist_ok=True)
+    name = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    sf.write(folder / f"{name}.wav", np.clip(samples, -1, 1), 16_000, subtype="PCM_16")
+    info = {
+        "heard": result.text, "unclear": unclear, "model": result.model,
+        "segments": [{"text": s.text, "avg_logprob": s.avg_logprob, "no_speech_prob": s.no_speech_prob}
+                     for s in result.segments],
+    }
+    (folder / f"{name}.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
 
 
 class ConversationBrain:
@@ -59,6 +94,39 @@ class ConversationBrain:
             model=turn.assistant_message.model,
             latency_ms=turn.total_ms,
         )
+
+    async def reply_stream(
+        self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
+    ) -> AsyncIterator[str | BrainReply]:
+        """The reply sentence by sentence as the model writes it (each already checked by the
+        guardrails), then the saved BrainReply. Falls back to one piece when streaming is off."""
+        if not self._conversations.llm.streaming_enabled:
+            answered = await self.reply(text, conversation_id, before_commit)
+            yield answered.text
+            yield answered
+            return
+        async with aclosing(
+            self._conversations.chat_stream(
+                text,
+                conversation_id=conversation_id,
+                mode=ResponseMode.PHONE,
+                channel=self._channel,
+                before_commit=before_commit,
+                call_context=self._call_context,
+            )
+        ) as events:
+            async for kind, value in events:
+                if kind == "delta":
+                    yield value
+                elif kind == "done":
+                    yield BrainReply(
+                        conversation_id=value.conversation.id,
+                        user_message_id=value.user_message.id,
+                        assistant_message_id=value.assistant_message.id,
+                        text=value.assistant_message.content,
+                        model=value.assistant_message.model,
+                        latency_ms=value.total_ms,
+                    )
 
     async def record_interruption(
         self, conversation_id: uuid.UUID, assistant_message_id: uuid.UUID, spoken_text: str

@@ -144,6 +144,11 @@ class TelephonyProvider(ABC):
         """Ring `target` and connect it to the customer. Ends in TransferAnswered or TransferFailed."""
         raise NotSupportedError(f"{self.name} cannot transfer this call.")
 
+    async def target_available(self, target: str) -> bool | None:
+        """Whether `target` can ring at all right now: False when it is known to be unreachable
+        (e.g. a desk phone that is not logged in), None when the provider cannot tell."""
+        return None
+
     async def start_recording(self, call_id: uuid.UUID, name: str) -> None:
         raise NotSupportedError(f"{self.name} recording is not available.")
 

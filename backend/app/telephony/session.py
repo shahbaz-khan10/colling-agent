@@ -17,7 +17,7 @@ import time
 import uuid
 import wave
 from collections import OrderedDict
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
@@ -82,8 +82,18 @@ class PhraseSpeaker:
 
 @dataclass(frozen=True)
 class ControlReplies:
-    connecting: str = "Of course. I'll connect you with a colleague now. Please hold on."
-    nobody: str = "I'm sorry, I can't connect you with a colleague on this call. I've noted that you asked for one."
+    # Said only when a colleague's phone is reachable, and still no promise that they answer:
+    # success is announced by the colleague's own voice, never by the AI.
+    connecting: str = "Of course. Let me see if a colleague is free to take your call. Please hold for a moment."
+    nobody: str = (
+        "I'm sorry, I can't connect you with a colleague on this call. "
+        "I've noted your request, so a colleague can call you back."
+    )
+    # A colleague is configured, but their phone is not reachable right now.
+    unavailable: str = (
+        "I'm sorry, no colleague is free to take your call right now. I've noted your request, so a colleague "
+        "can call you back. Is there anything I can help you with meanwhile?"
+    )
     opted_out: str = "Understood. I've added your number to our do-not-call list. Goodbye."
 
 
@@ -99,10 +109,15 @@ class CallBrain:
         on_opt_out: Callable[[], Awaitable[None]],
         on_human_unavailable: Callable[[], Awaitable[None]],
         replies: ControlReplies = ControlReplies(),
+        transfer_available: Callable[[], Awaitable[bool]] | None = None,
+        on_transfer_unavailable: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._brain = brain
         self._store = store
         self._can_transfer = can_transfer
+        # Asked before promising anything: is a colleague's phone reachable at this moment?
+        self._transfer_available = transfer_available
+        self._on_transfer_unavailable = on_transfer_unavailable
         self._on_opt_out = on_opt_out
         self._on_human_unavailable = on_human_unavailable
         self._replies = replies
@@ -127,8 +142,12 @@ class CallBrain:
             # Saved before we promise it. If saving fails, the customer hears an error instead.
             await self._on_opt_out()
             answer, action = self._replies.opted_out, "opted_out"
-        elif self._can_transfer:
+        elif self._can_transfer and (self._transfer_available is None or await self._transfer_available()):
             answer, action = self._replies.connecting, "handoff_requested"
+        elif self._can_transfer:
+            if self._on_transfer_unavailable is not None:
+                await self._on_transfer_unavailable()
+            answer, action = self._replies.unavailable, None
         else:
             await self._on_human_unavailable()
             answer, action = self._replies.nobody, None
@@ -139,6 +158,22 @@ class CallBrain:
         _, user, assistant = await self._store.append_exchange(conversation_id, text, reply)
         self.action, self._action_message = action, assistant.id
         return BrainReply(conversation_id, user.id, assistant.id, answer)
+
+    async def reply_stream(
+        self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
+    ) -> AsyncIterator[str | BrainReply]:
+        """As `reply`, sentence by sentence. Requests the system acts on keep their fixed answer."""
+        intent = detect(text) or (Intent.HUMAN if accepts_person(self._last_reply, text) else None)
+        if intent is not None and conversation_id is not None:
+            answered = await self.reply(text, conversation_id, before_commit)
+            yield answered.text
+            yield answered
+            return
+        async with aclosing(self._brain.reply_stream(text, conversation_id, before_commit)) as items:
+            async for item in items:
+                if isinstance(item, BrainReply):
+                    self._last_reply = item.text
+                yield item
 
     async def record_interruption(self, conversation_id: uuid.UUID, assistant_message_id: uuid.UUID, spoken_text: str) -> None:
         await self._brain.record_interruption(conversation_id, assistant_message_id, spoken_text)

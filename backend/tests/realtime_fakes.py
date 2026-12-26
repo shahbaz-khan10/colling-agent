@@ -45,7 +45,7 @@ class EnergyDetector:
 
 
 class FakeTranscriber:
-    def __init__(self, results: list[str | Exception] | None = None, *, delay_s: float = 0.0) -> None:
+    def __init__(self, results: list[str | Transcript | Exception] | None = None, *, delay_s: float = 0.0) -> None:
         self.results = list(results or ["Hello, do you sell wireless headphones?"])
         self.delay_s = delay_s
         self.calls: list[int] = []  # number of samples per call
@@ -57,7 +57,7 @@ class FakeTranscriber:
         result = self.results.pop(0) if len(self.results) > 1 else self.results[0]
         if isinstance(result, Exception):
             raise result
-        return Transcript(text=result)
+        return result if isinstance(result, Transcript) else Transcript(text=result)
 
 
 @dataclass

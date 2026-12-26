@@ -56,7 +56,10 @@ from app.tts.service import TTSService
 
 logger = get_logger("app.telephony")
 
-_TRANSFER_FAILED_LINE = "I'm sorry, none of my colleagues could answer just now. Is there anything I can help you with?"
+_TRANSFER_FAILED_LINE = (
+    "I'm sorry, no colleague could answer just now. I've noted your request, so a colleague can call you back. "
+    "Is there anything I can help you with meanwhile?"
+)
 _RESUMED_LINE = "Thank you for holding. How can I help you?"
 _PREPARE_TIMEOUT_S = 60.0
 _INBOUND_PREPARE_TIMEOUT_S = 8.0  # the caller hears ringing meanwhile
@@ -195,7 +198,7 @@ class CallService:
             return
         s, replies = self.settings, ControlReplies()
         phrases = [self.greeting(CallDirection.OUTBOUND), self.greeting(CallDirection.INBOUND)]
-        phrases += [s.telephony_filler_text, replies.connecting, replies.nobody, replies.opted_out]
+        phrases += [s.telephony_filler_text, replies.connecting, replies.nobody, replies.unavailable, replies.opted_out]
         phrases += [_TRANSFER_FAILED_LINE, _RESUMED_LINE, s.conv_reprompt_text, s.conv_error_text, s.conv_ai_error_text]
         if s.telephony_business_hours:
             phrases.append(self._text(s.telephony_closed_message))
@@ -433,10 +436,24 @@ class CallService:
                 can_transfer=bool(self.handoff_targets),
                 on_opt_out=lambda: self._opt_out(call),
                 on_human_unavailable=lambda: self._note_handoff_request(call),
+                transfer_available=self.handoff_available,
+                on_transfer_unavailable=lambda: self._note_handoff_request(
+                    call, "The customer asked for a person, but no colleague's phone was reachable"
+                ),
             )
             speaker = self._speaker(call.voice)
             voice = VoiceSession(
-                config=replace(engine.realtime.engine_config, stream_speech=True),
+                config=replace(
+                    engine.realtime.engine_config,
+                    stream_speech=True,
+                    stream_reply=True,
+                    endpoint=replace(
+                        engine.realtime.engine_config.endpoint,
+                        end_silence_ms=self.settings.telephony_end_silence_ms,
+                        strict_threshold=self.settings.telephony_barge_in_threshold,
+                        strict_min_speech_ms=self.settings.telephony_barge_in_min_ms,
+                    ),
+                ),
                 detector=engine.realtime.detector_factory(),
                 transcriber=STTTranscriber(engine.stt),
                 brain=brain,
@@ -518,12 +535,39 @@ class CallService:
     async def _opt_out(self, call: ActiveCall) -> None:
         await self.store.block(call.number, source="customer_request", reason="Asked during a call", call_id=call.id)
 
-    async def _note_handoff_request(self, call: ActiveCall) -> None:
+    async def _note_handoff_request(
+        self, call: ActiveCall, reason: str = "The customer asked for a person, but no hand-off target is configured"
+    ) -> None:
         call.handoff = HandoffStatus.FAILED
-        await self.store.update(
-            call.id, handoff_status=HandoffStatus.FAILED,
-            handoff_reason="The customer asked for a person, but no hand-off target is configured",
-        )
+        await self.store.update(call.id, handoff_status=HandoffStatus.FAILED, handoff_reason=reason[:300])
+
+    async def _first_reachable(self, targets: list[str]) -> str | None:
+        """The first hand-off phone that is not known to be offline (else the first one, whose
+        failure the customer then hears about)."""
+        for target in targets:
+            try:
+                if await asyncio.wait_for(self.provider.target_available(target), timeout=2) is not False:
+                    return target
+            except Exception:  # noqa: BLE001
+                return target
+        return targets[0] if targets else None
+
+    async def handoff_available(self) -> bool:
+        """Whether one of the hand-off phones can ring now. Unknown counts as available: the
+        transfer itself then confirms or fails, and the customer hears which."""
+        targets = self.handoff_targets
+        if not targets:
+            return False
+        for target in targets:
+            try:
+                state = await asyncio.wait_for(self.provider.target_available(target), timeout=2)
+            except Exception as exc:  # noqa: BLE001 - a check must never break the call
+                logger.warning("Hand-off check failed for %s: %s", target, type(exc).__name__)
+                state = None
+            if state is not False:
+                return True
+        logger.info("No hand-off phone is reachable", extra={"targets": targets})
+        return False
 
     # --- commands --------------------------------------------------------------------------------------------
 
@@ -573,7 +617,7 @@ class CallService:
         if not self.provider.capabilities.transfer:
             raise NotSupportedError(f"{self.provider.name} cannot transfer this call.")
         targets = self.handoff_targets
-        wanted = dial_target(target, self.settings) if target else (targets[0] if targets else None)
+        wanted = dial_target(target, self.settings) if target else await self._first_reachable(targets)
         if wanted is None or wanted not in targets:
             raise CallNotPermittedError("Calls can only be transferred to TELEPHONY_HANDOFF_TARGETS.")
         async with call.lock:

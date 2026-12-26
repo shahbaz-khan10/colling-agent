@@ -35,6 +35,7 @@ from app.telephony.providers.base import (
     TransferFailed,
 )
 from app.telephony.runtime import build_telephony_runtime
+from app.telephony.service import _TRANSFER_FAILED_LINE
 from app.telephony.store import DuplicateCallError
 from app.tts.runtime import build_tts_runtime
 from tests.fakes import FAKE_MODEL, FakeProvider
@@ -589,6 +590,68 @@ def test_no_colleague_configured_is_said_honestly(phones: Install) -> None:
     assert call["status"] == "in_progress"
     p.wait(lambda: len(p.get(call_id)["transcript"]) == 2, "the reply")
     assert "can't" in p.get(call_id)["transcript"][1]["text"]
+
+
+# --- hand-off: the AI never promises a transfer it cannot make (T01) -----------------------------
+
+
+def test_offline_colleague_is_never_promised(phones: Install) -> None:
+    """7002 not logged in: the AI says so honestly, offers a call back, and does not ring anyone."""
+    p = phones(said="Can I talk to a real person please?", telephony_handoff_targets="7002")
+    p.provider.reachable["7002"] = False
+    call_id, media = p.answered()
+    p.says(media)
+    call = p.until(call_id, handoff_status="failed")
+    assert call["status"] == "in_progress"  # still talking to the AI
+    assert "no colleague's phone was reachable" in call["handoff_reason"]
+    p.wait(lambda: len(p.get(call_id)["transcript"]) == 2, "the reply")
+    said = p.get(call_id)["transcript"][1]["text"]
+    assert "call you back" in said and "connect you" not in said.lower()
+    assert not [e for e in p.provider.log if e[0] == "transfer"]  # nobody was rung
+
+
+def test_reachable_colleague_is_rung_and_success_waits_for_their_answer(phones: Install) -> None:
+    p = phones(said="Can I talk to a real person please?", telephony_handoff_targets="7002")
+    p.provider.reachable["7002"] = True
+    call_id, media = p.answered()
+    cid = uuid.UUID(call_id)
+    p.says(media)
+    p.wait(lambda: ("transfer", cid, "7002") in p.provider.log, "the transfer")
+    said = p.get(call_id)["transcript"][1]["text"]
+    assert "let me see if a colleague is free" in said.lower()  # no claim that it worked
+    assert p.get(call_id)["handoff_status"] == "requested"
+    p.emit(TransferAnswered(cid))
+    assert p.until(call_id, status="transferred")["handoff_status"] == "completed"
+
+
+def test_the_first_reachable_colleague_is_rung(phones: Install) -> None:
+    p = phones(said="Transfer me to an agent.")  # targets 7002, 7003
+    p.provider.reachable.update({"7002": False, "7003": True})
+    call_id, media = p.answered()
+    p.says(media)
+    p.wait(lambda: ("transfer", uuid.UUID(call_id), "7003") in p.provider.log, "the transfer to 7003")
+
+
+def test_colleague_not_answering_in_time_offers_a_call_back(phones: Install) -> None:
+    """Asterisk gives up after TELEPHONY_HANDOFF_TIMEOUT_S: back to the AI, with an honest reply."""
+    p = phones()
+    call_id, _ = p.answered()
+    assert p.post(call_id, "transfer").status_code == 202
+    p.emit(TransferFailed(uuid.UUID(call_id), "no_answer (timeout)"))
+    call = p.until(call_id, status="in_progress", handoff_status="failed")
+    assert call["handoff_reason"] == "no_answer (timeout)"
+    p.spoken(p.media(call_id, 1), 1)
+    assert "call you back" in _TRANSFER_FAILED_LINE  # what the customer just heard
+
+
+def test_failed_availability_check_still_tries_and_reports_honestly(phones: Install) -> None:
+    """If the phone system cannot say, the transfer is tried; its failure is reported, not hidden."""
+    p = phones(said="Transfer me to an agent.", telephony_handoff_targets="7002")
+    p.provider.transfer_error = TelephonyError("Asterisk refused the request: Allocation failed")
+    call_id, media = p.answered()
+    p.says(media)
+    call = p.until(call_id, handoff_status="failed", status="in_progress")
+    assert call["handoff_reason"] == "Asterisk refused the request: Allocation failed"
 
 
 def test_hold_and_resume(phones: Install) -> None:

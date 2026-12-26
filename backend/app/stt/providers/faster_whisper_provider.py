@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 import os
 import time
 from pathlib import Path
@@ -41,6 +42,45 @@ logger = get_logger(__name__)
 # kept as the model heard it, but marked so callers can treat it with care.
 _LOW_LOGPROB = -1.0
 _HIGH_NO_SPEECH = 0.5
+# Whisper's own rule for "nobody spoke here": very likely silence AND an unsure guess. Such
+# text is made up from noise (often the words of the prompt), so it is dropped.
+_SILENCE_NO_SPEECH = 0.6
+
+# Sentences Whisper is known to invent from silence or noise (it learned them from video
+# subtitles). A segment that is only one of these is dropped.
+_INVENTED = re.compile(
+    r"^(?:(?:thank you|thanks) (?:so much )?for watching|(?:please )?(?:like and )?subscribe(?: to (?:my|our|the) channel)?"
+    r"|don'?t forget to (?:like and )?subscribe|subtitles? by .*|transcribed by .*|amara\.org.*"
+    r"|(?:thank you|thanks) for watching(?:,)? (?:and )?(?:please |don'?t forget to )?(?:like and )?subscribe.*"
+    r"|.*for more videos like this(?: one)?)$",
+    re.IGNORECASE,
+)
+
+
+def _invented(text: str) -> bool:
+    words = re.sub(r"[^\w' ]+", " ", text).split()
+    return bool(words) and bool(_INVENTED.match(" ".join(words)))
+
+
+# Whisper's own test for text that loops ("the the the ..."): it compresses too well.
+_MAX_COMPRESSION = 2.4
+_SYMBOL_RUN = re.compile(r"([^\w\s]|_)\1{3,}")  # "______", "......": a call once produced hundreds
+_LETTER_RUN = re.compile(r"([^\W\d_])\1{5,}")  # "aaaaaa"
+
+
+def _clean(text: str) -> str:
+    """Removes runs of one symbol and keeps the words around them."""
+    return re.sub(r"\s+", " ", _SYMBOL_RUN.sub(" ", text)).strip()
+
+
+def _garbage(text: str, compression_ratio: float | None) -> bool:
+    """Text no person said: no letters or digits at all, a long run of one letter, or a
+    looping repetition."""
+    if not re.search(r"[^\W_]", text):
+        return True
+    if _LETTER_RUN.search(text):
+        return True
+    return compression_ratio is not None and compression_ratio > _MAX_COMPRESSION and len(text) > 20
 _BUSY_TIMEOUT_S = 120.0
 
 
@@ -265,11 +305,21 @@ class FasterWhisperProvider(STTProvider):
             # Prevents a mistake in one segment from repeating through long audio.
             condition_on_previous_text=False,
             initial_prompt=options.prompt or None,
+            # faster-whisper's default retries; one pass only when speed matters (live calls).
+            temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0) if options.fallback else 0.0,
         )
         segments: list[Segment] = []
         for seg in segments_iter:  # decoding happens while iterating
-            text = seg.text.strip()
+            text = _clean(seg.text)
             if not text:
+                continue
+            silent = (
+                seg.no_speech_prob is not None
+                and seg.no_speech_prob > _SILENCE_NO_SPEECH
+                and seg.avg_logprob is not None
+                and seg.avg_logprob < _LOW_LOGPROB
+            )
+            if silent or _invented(text) or _garbage(text, getattr(seg, "compression_ratio", None)):
                 continue
             low = (seg.avg_logprob is not None and seg.avg_logprob < _LOW_LOGPROB) or (
                 seg.no_speech_prob is not None and seg.no_speech_prob > _HIGH_NO_SPEECH

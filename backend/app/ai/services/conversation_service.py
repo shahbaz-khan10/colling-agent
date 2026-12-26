@@ -169,6 +169,7 @@ class ConversationService:
                 logger.exception("Sales guidance failed", extra={"conversation_id": str(conversation.id)})
         knowledge_ms = round((time.perf_counter() - started) * 1000, 2)
         limits = self.limits(conversation.response_mode)
+        turn_parts: list[str] = []
         system = build_system_prompt(
             persona=self.persona(),
             mode=conversation.response_mode.value,  # type: ignore[arg-type]
@@ -176,9 +177,13 @@ class ConversationService:
             knowledge=snippets,
             call_context=call_context,
             sales_guidance=plan.guidance if plan else None,
+            per_turn=turn_parts,
         )
+        # The unchanged rules first, then the conversation, then this turn's knowledge: the
+        # model keeps its work on everything before this turn's part (see build_system_prompt).
         messages = [ChatMessage("system", system)]
         messages += [ChatMessage(m.role.value, m.content) for m in history]  # type: ignore[arg-type]
+        messages.append(ChatMessage("system", "\n\n".join(turn_parts)))
         messages.append(ChatMessage("user", text))
         catalogue = any(s.product_id or s.kind != "fact" for s in snippets)
         facts = VerifiedFacts.from_snippets(snippets) if catalogue else None
@@ -309,9 +314,13 @@ class ConversationService:
         conversation_id: uuid.UUID | None = None,
         mode: ResponseMode | None = None,
         channel: ConversationChannel = ConversationChannel.API,
+        before_commit: Callable[[], bool] | None = None,
+        call_context: str | None = None,
     ) -> AsyncIterator[tuple[str, Any]]:
         """Yields ("start", Conversation), ("delta", sentence) ..., then ("done", TurnResult).
-        Each delta is a complete sentence that already passed the guardrails."""
+        Each delta is a complete sentence that already passed the guardrails. `call_context` and
+        `before_commit` work as in `chat`: a False from `before_commit` saves nothing and raises
+        TurnSupersededError after the last sentence."""
         if not self.llm.streaming_enabled:
             raise StreamingDisabledError("Streaming is disabled (AI_STREAMING_ENABLED=false).")
         text = self._validate_text(text)
@@ -319,7 +328,7 @@ class ConversationService:
         await self.llm.ensure_ready()
         conversation = await self._resolve(conversation_id, mode, channel)
         async with self._lock_for(conversation.id):
-            prepared = await self._prepare(conversation, text)
+            prepared = await self._prepare(conversation, text, call_context)
             shaper = prepared.shaper
             yield "start", conversation
 
@@ -355,6 +364,8 @@ class ConversationService:
                 knowledge=prepared.knowledge,
                 knowledge_ms=prepared.knowledge_ms, plan=prepared.plan,
             )
+            if before_commit is not None and not before_commit():
+                raise TurnSupersededError("The turn was withdrawn before it was saved.")
             conversation, user_msg, assistant_msg = await self.store.append_exchange(
                 conversation.id, text, reply
             )

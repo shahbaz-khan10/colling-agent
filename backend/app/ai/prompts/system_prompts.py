@@ -105,7 +105,13 @@ def build_system_prompt(
     knowledge: list[KnowledgeSnippet],
     call_context: str | None = None,
     sales_guidance: str | None = None,
+    per_turn: list[str] | None = None,
 ) -> str:
+    """The system prompt. With `per_turn`, the parts that change every turn (the product
+    knowledge and the advice for this customer) go into that list instead, so the caller can
+    send them after the conversation: the model then reuses its work on the unchanged start
+    of the prompt instead of reading all of it again (about a second on a long prompt)."""
+    turn_parts: list[str] = []
     sections = [
         _identity(persona),
         "STYLE:\n"
@@ -128,6 +134,8 @@ def build_system_prompt(
         "you have no information about booking.\n"
         "- Never mention services, people or arrangements that are not written here (for example a repair "
         "service, or a colleague who is waiting or on hold).\n"
+        "- Never give a phone number, address, website, e-mail or opening hours unless it is written here; "
+        "if asked, say the team will call them back.\n"
         "- Never promise to stop calling or not to call again; only the customer's own request does that.\n"
         "- If you lack verified information, say briefly that the detail needs to be "
         "verified. Do not offer to describe other product details you also lack; instead "
@@ -140,10 +148,14 @@ def build_system_prompt(
         "- If they say something off topic (a song, a joke, small talk), answer kindly in a few words, then bring the "
         "talk back to how you can help them.\n"
         "- If they are rude, upset or confused, stay calm, polite and helpful.",
-        _knowledge_block(knowledge),
     ]
+    turn_parts.append(_knowledge_block(knowledge))
     if sales_guidance:
-        sections.append(f"THIS CUSTOMER (advice for your next reply; do not read it out):\n{sales_guidance}")
+        turn_parts.append(f"THIS CUSTOMER (advice for your next reply; do not read it out):\n{sales_guidance}")
+    if per_turn is None:
+        sections.extend(turn_parts)
+    else:
+        per_turn.extend(turn_parts)
     if mode == "phone":
         sections.append(
             "PHONE CALL MODE:\n"

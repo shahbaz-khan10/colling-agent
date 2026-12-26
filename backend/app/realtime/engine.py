@@ -33,7 +33,7 @@ import enum
 import re
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -109,8 +109,13 @@ class EngineConfig:
     reprompt_text: str = "Sorry, are you still there?"
     error_text: str = "Sorry, I didn't catch that. Could you say it again?"
     ai_error_text: str = "Sorry, I'm having a little trouble right now. Could you say that again?"
+    clarify_unclear: bool = False
+    clarify_text: str = "Sorry, I didn't catch that clearly. Could you say it again?"
     playback_grace_s: float = 3.0
     stream_speech: bool = False  # the client plays pieces of a sentence without a gap
+    # Speak each sentence of the reply as soon as the model has written it (needs a brain with
+    # `reply_stream`). Otherwise the whole reply is written first.
+    stream_reply: bool = False
     max_message_s: float = 120.0  # cap on audio joined into one customer message
 
     @classmethod
@@ -135,6 +140,8 @@ class EngineConfig:
             reprompt_text=s.conv_reprompt_text,
             error_text=s.conv_error_text,
             ai_error_text=s.conv_ai_error_text,
+            clarify_unclear=s.conv_clarify_unclear,
+            clarify_text=s.conv_clarify_text,
             playback_grace_s=s.conv_playback_grace_s,
         )
 
@@ -164,6 +171,7 @@ class _Turn:
     protected: bool = False  # cannot be interrupted (the AI disclosure on a phone call)
     ends_session: bool = False  # close the session once this was said
     interrupted: bool = False
+    heard: str | None = None  # what the customer heard before they interrupted
     reply: BrainReply | None = None
     task: asyncio.Task[None] | None = None
     cancel: CancellationToken = field(default_factory=CancellationToken)
@@ -219,6 +227,7 @@ class VoiceSession:
         self._before_next_reply: list[asyncio.Task[Any]] = []  # memory updates to finish first
         self._quiet_ms = 0  # audio time spent listening without speech
         self._pending_ms = 0
+        self._clarifications = 0
         self._reprompts = 0
         self._expected_end = 0.0
 
@@ -302,6 +311,11 @@ class VoiceSession:
             prob = 0.0
         # While the AI talks, only clear and sustained speech counts (echo, noise).
         self._endpointer.strict = self.state is State.AI_SPEAKING
+        if self._endpointer.strict:
+            # How loud the line was while the AI spoke, to tune interruptions (logged per reply).
+            self._talk_over_peak = max(getattr(self, "_talk_over_peak", 0.0), prob)
+            if prob >= 0.5:
+                self._talk_over_ms = getattr(self, "_talk_over_ms", 0) + FRAME_MS
         event = self._endpointer.process(frame, prob)
         if isinstance(event, SpeechStarted):
             self._on_speech_started()
@@ -405,8 +419,9 @@ class VoiceSession:
             turn.number,
             data={"sentences_sent": sum(1 for s in turn.sent if s.text), "sentences_heard": sum(1 for s in heard if s.text), "kind": turn.kind},
         )
+        turn.heard = " ".join(s.text for s in heard if s.text)
         if turn.kind == "reply" and turn.reply is not None:
-            spoken = " ".join(s.text for s in heard if s.text)
+            spoken = turn.heard
             reply = turn.reply
             task = self._spawn(self._brain.record_interruption(reply.conversation_id, reply.assistant_message_id, spoken))
             self._before_next_reply.append(task)
@@ -467,6 +482,14 @@ class VoiceSession:
             self._emit("ignored", turn=turn.number, reason="no_words")
             self._log("no_words", turn.number)
             return self._finish_turn(turn)
+        if transcript.unclear and cfg.clarify_unclear and self._clarifications < 1 and not turn.extended:
+            # Never answer a guess. Asked once only: a second unclear try is answered, so a hard
+            # line cannot trap the customer in "say it again".
+            self._clarifications += 1
+            self._log("unclear_speech", turn.number, data={"chars": len(text)})
+            self._emit("ignored", turn=turn.number, reason="unclear")
+            return await self._speak(turn, cfg.clarify_text, kind="notice")
+        self._clarifications = 0
         turn.text = text
         if (
             cfg.semantic_endpointing
@@ -491,6 +514,8 @@ class VoiceSession:
         await self._drain_before_reply()
         if turn.superseded:
             return
+        if cfg.stream_reply and hasattr(self._brain, "reply_stream"):
+            return await self._answer_streamed(turn, text)
         llm_started = time.perf_counter()
         try:
             reply = await asyncio.wait_for(
@@ -520,6 +545,94 @@ class VoiceSession:
         self._emit("ai_reply", turn=turn.number, text=reply.text, llm_ms=llm_ms, conversation_id=str(reply.conversation_id))
         await self._speak(turn, reply.text)
 
+    async def _answer_streamed(self, turn: _Turn, text: str) -> None:
+        """Speak the reply sentence by sentence while the model is still writing the rest.
+
+        The model runs in its own task, so the exchange is still saved (or withdrawn) when the
+        customer interrupts or talks over the first sentence.
+        """
+        cfg = self.config
+        queue: asyncio.Queue[str | BaseException | None] = asyncio.Queue()
+        llm_started = time.perf_counter()
+        stream = self._brain.reply_stream  # type: ignore[attr-defined]
+
+        async def produce() -> None:
+            try:
+                async with aclosing(stream(text, self.conversation_id, turn.allow_commit)) as items:
+                    async for item in items:
+                        if isinstance(item, BrainReply):
+                            self._reply_saved(turn, item, llm_started)
+                        else:
+                            if "llm_first_ms" not in turn.metrics:
+                                turn.metrics["llm_first_ms"] = round((time.perf_counter() - llm_started) * 1000, 1)
+                            queue.put_nowait(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                queue.put_nowait(exc)
+            finally:
+                queue.put_nowait(None)
+
+        self._before_next_reply.append(self._spawn(produce()))
+
+        try:
+            first = await asyncio.wait_for(queue.get(), timeout=cfg.response_timeout_s)
+        except TimeoutError:
+            turn.abandoned = True
+            return await self._fail(turn, "llm_timeout", "The AI took too long to answer.", cfg.ai_error_text)
+        if isinstance(first, TurnSupersededError) or turn.superseded:
+            return
+        if isinstance(first, BaseException):
+            code = getattr(first, "code", "llm_failed")
+            message = getattr(first, "message", "The AI could not answer.")
+            return await self._fail(turn, code, message, cfg.ai_error_text)
+        if first is None:
+            return self._finish_turn(turn)
+
+        async def sentences() -> AsyncIterator[str]:
+            yield first
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=cfg.response_timeout_s)
+                except TimeoutError:
+                    self._error("llm_timeout", "The AI stopped in the middle of its answer.", turn=turn.number)
+                    return
+                if item is None or isinstance(item, TurnSupersededError):
+                    return
+                if isinstance(item, BaseException):
+                    self._error(getattr(item, "code", "llm_failed"), "The AI stopped in the middle of its answer.", turn=turn.number)
+                    return
+                yield item
+
+        await self._speak(turn, sentences())
+
+    def _reply_saved(self, turn: _Turn, reply: BrainReply, llm_started: float) -> None:
+        """A streamed reply was saved: the same bookkeeping as a reply written in one go."""
+        turn.reply = reply
+        llm_ms = round((time.perf_counter() - llm_started) * 1000, 1)
+        turn.metrics["llm_ms"] = llm_ms
+        if self.conversation_id is None:
+            self.conversation_id = reply.conversation_id
+            self._emit("conversation", conversation_id=str(reply.conversation_id))
+        self._log(
+            "ai_response_received",
+            turn.number,
+            duration_ms=llm_ms,
+            data={"chars": len(reply.text), "model": reply.model, "first_sentence_ms": turn.metrics.get("llm_first_ms")},
+        )
+        self._emit("ai_reply", turn=turn.number, text=reply.text, llm_ms=llm_ms, conversation_id=str(reply.conversation_id))
+        if turn.superseded:
+            # Saved but never heard. If the turn's task already ended, its clean-up missed this.
+            if turn.task is None or turn.task.done():
+                self._before_next_reply.append(
+                    self._spawn(self._brain.discard(reply.conversation_id, reply.user_message_id, reply.assistant_message_id))
+                )
+        elif turn.interrupted and turn.heard is not None:
+            # The customer interrupted before the reply was saved, so it could not be marked then.
+            self._before_next_reply.append(
+                self._spawn(self._brain.record_interruption(reply.conversation_id, reply.assistant_message_id, turn.heard))
+            )
+
     async def _fail(self, turn: _Turn, code: str, message: str, say: str) -> None:
         self._error(code, message, turn=turn.number)
         if turn.superseded or self._current is not turn:
@@ -527,18 +640,29 @@ class VoiceSession:
         # Tell the customer, in a short spoken line, instead of going silent.
         await self._speak(turn, say, kind="notice")
 
-    async def _speak(self, turn: _Turn, text: str, kind: Literal["reply", "prompt", "notice"] | None = None) -> None:
+    async def _speak(
+        self, turn: _Turn, text: str | AsyncIterator[str], kind: Literal["reply", "prompt", "notice"] | None = None
+    ) -> None:
+        """Speak `text`, or the sentences of a reply that is still being written."""
         if kind is not None:
             turn.kind = kind
         if not self._speaker.available:
+            if not isinstance(text, str):
+                text = " ".join([s async for s in text])
             self._emit("text_only", turn=turn.number, text=text, reason="tts_unavailable")
             return self._finish_turn(turn)
-        # Fixed prompts stay whole: callers may keep them ready as complete sentences.
-        streaming = self.config.stream_speech
-        cut = turn.kind == "reply" and not streaming
-        sentences = speech_parts(text) if cut else split_sentences(text) or [text]
+        if isinstance(text, str):
+            # Fixed prompts stay whole: callers may keep them ready as complete sentences.
+            streaming = self.config.stream_speech
+            cut = turn.kind == "reply" and not streaming
+            sentences = speech_parts(text) if cut else split_sentences(text) or [text]
+            source: AsyncIterator[str] = _iterate(sentences)
+        else:
+            sentences, source = [], text
+        total = 0
         tts_started = time.perf_counter()
-        for i, sentence in enumerate(sentences):
+        async for sentence in source:
+            total += 1
             if turn.cancel.cancelled:
                 break
             t0 = time.perf_counter()
@@ -558,7 +682,8 @@ class VoiceSession:
                 raise
             except Exception as exc:  # noqa: BLE001
                 self._error(getattr(exc, "code", "tts_failed"), "Speech generation failed; the reply is shown as text.", turn=turn.number)
-                self._emit("text_only", turn=turn.number, text=" ".join(sentences[i:]), reason="tts_failed")
+                rest = sentences[total - 1 :] if sentences else [sentence, *[s async for s in source]]
+                self._emit("text_only", turn=turn.number, text=" ".join(rest), reason="tts_failed")
                 break
             if turn.cancel.cancelled or self._current is not turn:
                 break
@@ -568,7 +693,7 @@ class VoiceSession:
                 "tts_completed",
                 turn.number,
                 duration_ms=round((time.perf_counter() - tts_started) * 1000, 1),
-                data={"sentences": sum(1 for s in turn.sent if s.text), "of": len(sentences), "audio_s": round(sum(s.duration_s for s in turn.sent), 2)},
+                data={"sentences": sum(1 for s in turn.sent if s.text), "of": max(total, len(sentences)), "audio_s": round(sum(s.duration_s for s in turn.sent), 2)},
             )
             self._emit_metrics(turn)
             await self._wait_for_playback(turn)
@@ -710,6 +835,16 @@ class VoiceSession:
         if new not in _ALLOWED.get(old, set()):
             self._unexpected(f"transition to {new.value}", old)
         self.state = new
+        if old is State.AI_SPEAKING:
+            self._log(
+                "ai_speaking_ended",
+                data={
+                    "to": new.value,
+                    "line_peak": round(getattr(self, "_talk_over_peak", 0.0), 2),
+                    "line_speech_ms": getattr(self, "_talk_over_ms", 0),
+                },
+            )
+            self._talk_over_peak, self._talk_over_ms = 0.0, 0
         if new is State.LISTENING:
             self._quiet_ms = 0
         self._emit("state", state=new.value, previous=old.value)
@@ -754,6 +889,12 @@ class VoiceSession:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
         return task
+
+
+
+async def _iterate(items: list[str]) -> AsyncIterator[str]:
+    for item in items:
+        yield item
 
 
 __all__ = ["EngineConfig", "State", "VoiceSession"]

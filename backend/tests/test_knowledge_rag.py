@@ -95,7 +95,7 @@ def chat() -> Iterator[Chat]:
 
 
 def _system(provider: FakeProvider, request: int = -1) -> str:
-    return provider.requests[request][0].content
+    return "\n\n".join(m.content for m in provider.requests[request] if m.role == "system")
 
 
 def test_product_question_is_answered_from_catalogue_facts(chat: Chat) -> None:

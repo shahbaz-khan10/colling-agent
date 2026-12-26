@@ -491,6 +491,22 @@ class AsteriskProvider(TelephonyProvider):
                 call.agent_channel = None
                 self._spawn(self._transfer_failed(call, exc.message))
 
+    async def target_available(self, target: str) -> bool | None:
+        """A phone registered here is "online" only while a softphone is logged in to it. Without
+        one, ringing it fails at once ("Allocation failed"). Numbers on the trunk cannot be checked."""
+        endpoint, external = self._endpoint(target)
+        if external or not self._connected.is_set():
+            return None
+        try:
+            found = await self._request("GET", f"/endpoints/{endpoint}", missing_ok=True)
+        except TelephonyError as exc:
+            logger.warning("Could not check whether %s is reachable: %s", target, exc.message)
+            return None
+        if found is None:
+            return False  # no such phone
+        state = str(found.get("state") or "unknown")
+        return {"online": True, "offline": False}.get(state)
+
     async def _connect_agent(self, call: _Call, agent: str) -> None:
         try:
             await self.resume(call.call_id)

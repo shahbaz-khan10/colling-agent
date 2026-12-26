@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -38,6 +39,34 @@ class TranscriptionOutcome:
     total_ms: float  # validation + model
 
 
+
+def compact_names(names: list[str]) -> list[str]:
+    """Product names for the speech prompt, without the words they all share and without years.
+
+    "Demo Motors Breeze 1.0 Hatchback 2026", "Demo Motors Metro 1.3 Sedan 2026" become
+    "Demo Motors" once, then "Breeze 1.0 Hatchback", "Metro 1.3 Sedan". A prompt that repeats
+    the same words is what Whisper copies into its text when it hears noise.
+    """
+    split = [n.split() for n in names if n.strip()]
+    if not split:
+        return []
+    counts: dict[str, int] = {}
+    for words in split:
+        for w in {w.lower() for w in words}:
+            counts[w] = counts.get(w, 0) + 1
+    shared = {w for w, c in counts.items() if len(split) > 1 and c > len(split) / 2}
+    year = re.compile(r"^(?:19|20)\d\d$")
+    out: list[str] = []
+    common = [w for w in split[0] if w.lower() in shared and not year.match(w)]
+    if common:
+        out.append(" ".join(common))
+    for words in split:
+        short = " ".join(w for w in words if w.lower() not in shared and not year.match(w))
+        if short and short not in out:
+            out.append(short)
+    return out
+
+
 class STTService:
     def __init__(self, provider: STTProvider, settings: Settings) -> None:
         self.provider = provider
@@ -54,7 +83,7 @@ class STTService:
                 logger.warning("The product names for speech recognition could not be read", exc_info=True)
         text = self.settings.stt_prompt.strip()
         if names:
-            text = f"{text} Our products: {', '.join(names)}.".strip()
+            text = f"{text} Our products: {', '.join(compact_names(names))}.".strip()
         return text[:900] or None
 
     @property
@@ -118,7 +147,7 @@ class STTService:
 
     async def transcribe_samples(self, samples: Any, *, language: str | None = None) -> TranscriptionResult:
         """Transcribe 16 kHz mono float32 audio held in memory (one live utterance)."""
-        options = replace(self.options(language), prompt=await self._prompt())
+        options = replace(self.options(language), prompt=await self._prompt(), fallback=False)
         started = time.perf_counter()
         result = await self.provider.transcribe_samples(samples, options)
         logger.info(

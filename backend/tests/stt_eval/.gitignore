@@ -1,0 +1,5 @@
+# Generated audio and results: recreate with build_set.py / run_eval.py.
+audio/
+results/
+# Recordings of real calls: personal data, never committed.
+recordings/

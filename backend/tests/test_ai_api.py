@@ -102,11 +102,11 @@ def test_follow_up_sends_history_and_system_prompt(ai_client: tuple[TestClient, 
 
     sent = fake.requests[-1]
     assert sent[0].role == "system" and "AI sales assistant" in sent[0].content
-    assert [(m.role, m.content) for m in sent[1:]] == [
-        ("user", "Question one"),
-        ("assistant", "First answer."),
-        ("user", "And a follow-up?"),
-    ]
+    assert [(m.role, m.content) for m in sent[1:-2]] == [("user", "Question one"), ("assistant", "First answer.")]
+    # This turn's knowledge comes after the history, so the start of the prompt never changes.
+    assert sent[-2].role == "system" and "VERIFIED INFORMATION" in sent[-2].content
+    assert (sent[-1].role, sent[-1].content) == ("user", "And a follow-up?")
+    assert "VERIFIED INFORMATION:\n" not in sent[0].content
 
 
 def test_context_window_limits_history(ai_client: tuple[TestClient, Install]) -> None:
@@ -119,7 +119,7 @@ def test_context_window_limits_history(ai_client: tuple[TestClient, Install]) ->
 
     sent = fake.requests[-1]
     # system + last 2 stored messages (m2, its reply) + the new message.
-    assert [m.content for m in sent[1:]] == ["m2", "Reply.", "m3"]
+    assert [m.content for m in sent[1:] if m.role != "system"] == ["m2", "Reply.", "m3"]
 
 
 def test_conversations_are_isolated(ai_client: tuple[TestClient, Install]) -> None:

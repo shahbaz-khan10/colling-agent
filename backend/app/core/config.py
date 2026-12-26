@@ -113,13 +113,18 @@ class Settings(BaseSettings):
     stt_language: str = Field(default="en", min_length=2, max_length=8)
     stt_beam_size: int = Field(default=5, ge=1, le=10)
     stt_vad_filter: bool = True
+    # A live utterance whose words average below this log-probability is "unclear": the customer is
+    # asked to say it again instead of the AI answering a guess (Whisper's own threshold is -1.0).
+    stt_unclear_logprob: float = Field(default=-1.0, ge=-5.0, le=0.0)
+    # Save every live utterance (16 kHz WAV + what was heard) in this folder, for accuracy testing
+    # with recordings the speakers agreed to. Empty = off. Never point it at a shared folder.
+    stt_capture_dir: str = ""
     # Live calls: words given to the speech model up front so it hears them correctly. The names of the
     # active products are added to it.
-    stt_prompt: str = Field(
-        default="A customer on a sales call asks about the price, features, stock, offers, financing, "
-        "instalments, booking, test drive, trade-in and delivery, in rupees, lakh and crore.",
-        max_length=600,
-    )
+    # Extra words for live speech recognition, before the product names. Empty by default: on noisy
+    # phone audio a sentence here was copied into what the customer "said" ("Honda car?" became
+    # "Honda car, what is the price?"); the product names alone measured better (tests/stt_eval).
+    stt_prompt: str = Field(default="", max_length=600)
     # Where models are stored and looked up. Relative paths are resolved from
     # the repository root. Models are only downloaded by an explicit command.
     stt_model_dir: str = "models/stt"
@@ -187,6 +192,11 @@ class Settings(BaseSettings):
     )
     conv_ai_error_text: str = Field(
         default="Sorry, I'm having a little trouble right now. Could you say that again?", max_length=200
+    )
+    # When speech recognition is unsure, ask once instead of answering a guess.
+    conv_clarify_unclear: bool = True
+    conv_clarify_text: str = Field(
+        default="Sorry, I didn't catch that clearly. Could you say it again?", max_length=200
     )
     # If the client never confirms playback, assume it ended after audio length + this.
     conv_playback_grace_s: float = Field(default=3.0, ge=0.5, le=30)
@@ -269,7 +279,13 @@ class Settings(BaseSettings):
         max_length=300,
     )
     # Said when an answer takes longer than this, so the line is not dead (0 = never).
-    telephony_filler_after_ms: int = Field(default=2000, ge=0, le=20_000)
+    # 0 = no filler: a fast reply is better than "One moment, please". Set e.g. 2000 to play it after 2 s.
+    telephony_filler_after_ms: int = Field(default=0, ge=0, le=20_000)
+    # Phone calls answer sooner after the customer stops (a pause that turns out to be mid-sentence
+    # is merged with what follows), and the customer can cut in with a short, quieter phrase.
+    telephony_end_silence_ms: int = Field(default=500, ge=200, le=5000)
+    telephony_barge_in_threshold: float = Field(default=0.5, gt=0, lt=1)
+    telephony_barge_in_min_ms: int = Field(default=200, ge=100, le=2000)
     telephony_filler_text: str = Field(default="One moment, please.", max_length=100)
     telephony_recording_enabled: bool = False
     telephony_recording_retention_days: int = Field(default=30, ge=1, le=3650)
@@ -359,6 +375,14 @@ class Settings(BaseSettings):
         if value != "auto" and not value.isalpha():
             raise ValueError('must be "auto" or a language code such as "en"')
         return value
+
+    @property
+    def stt_capture_path(self) -> Path | None:
+        """STT_CAPTURE_DIR, relative paths from the repository root; None when capturing is off."""
+        if not self.stt_capture_dir.strip():
+            return None
+        path = Path(self.stt_capture_dir.strip())
+        return path if path.is_absolute() else _REPO_ROOT / path
 
     @property
     def stt_model_path(self) -> Path:

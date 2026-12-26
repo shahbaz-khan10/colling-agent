@@ -20,6 +20,8 @@ class Transcript:
     text: str
     language: str | None = None
     low_confidence: bool = False
+    # Too unsure to act on: the engine asks the customer to repeat instead of answering.
+    unclear: bool = False
 
 
 @dataclass(frozen=True)

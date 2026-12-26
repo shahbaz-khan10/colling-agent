@@ -1,0 +1,21 @@
+{
+  "_note": "Reference sentences: what the customer really says. Used for the synthetic set and as the script for consented real recordings.",
+  "sentences": [
+    {"id": "honda", "text": "Honda car?"},
+    {"id": "stop", "text": "Stop calling me."},
+    {"id": "interested", "text": "I am interested."},
+    {"id": "price", "text": "What is the price?"},
+    {"id": "tomorrow", "text": "Can you call me tomorrow?"},
+    {"id": "breeze", "text": "Do you have the Breeze hatchback?"},
+    {"id": "metro", "text": "Tell me about the Metro sedan."},
+    {"id": "person", "text": "Can I talk to a real person?"},
+    {"id": "expensive", "text": "That is too expensive."},
+    {"id": "ferrari", "text": "Do you have a Ferrari?"},
+    {"id": "notinterested", "text": "Not interested, thank you."},
+    {"id": "trek", "text": "What are the features of the Trek SUV?"},
+    {"id": "downpayment", "text": "How much is the down payment?"},
+    {"id": "whatsapp", "text": "Send me the details on WhatsApp."},
+    {"id": "yes", "text": "Yes."},
+    {"id": "busy", "text": "No, I am busy right now."}
+  ]
+}
