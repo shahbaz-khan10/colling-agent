@@ -104,6 +104,10 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Names or SKUs of related products; unknown ones are ignored when answering.
     related: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    # What the seller says about the market (Phase 7 task 01), all optional: target_market,
+    # problems_solved, competitors, unique_benefits (lists of text) and packages
+    # ([{"name", "price", "description"}]). Not used in calls, so it never changes what the AI quotes.
+    market: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
     # Hash of the descriptive content; chunks are rebuilt only when it changes.
     content_hash: Mapped[str | None] = mapped_column(String(64))
 

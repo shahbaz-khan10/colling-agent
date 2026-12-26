@@ -23,6 +23,7 @@ from app.models.crm import (
     FollowUpStatus,
     PipelineStatus,
 )
+from app.models.intelligence import ProductResearchReport, Prospect
 from app.models.organization import Organization
 from app.models.product import (
     ChunkKind,
@@ -56,6 +57,8 @@ __all__ = [
     "Organization",
     "OutcomeType",
     "Product",
+    "ProductResearchReport",
+    "Prospect",
     "ResponseMode",
     "SalesOutcome",
     "StockStatus",

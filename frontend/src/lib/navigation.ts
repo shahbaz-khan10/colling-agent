@@ -65,6 +65,13 @@ export const NAV_ITEMS: NavItem[] = [
     description: "The product catalogue, offers, stock and documents the agent answers from.",
   },
   {
+    label: "Customer Targeting",
+    href: "/targeting",
+    icon: "compass",
+    group: "Sales",
+    description: "Which kinds of companies need each product, how to research them, and how well they fit.",
+  },
+  {
     label: "Customers",
     href: "/customers",
     icon: "users",
@@ -140,7 +147,7 @@ export const NAV_ITEMS: NavItem[] = [
 const BUILT_ROUTES = new Set([
   "/", "/playground", "/speech", "/voice", "/conversation", "/products",
   "/customers", "/leads", "/follow-ups", "/call-history", "/settings",
-  "/sales", "/analytics", "/system", "/live-calls",
+  "/sales", "/analytics", "/system", "/live-calls", "/targeting",
 ]);
 
 /** Modules that are still placeholders for later phases. */
