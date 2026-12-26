@@ -12,7 +12,7 @@ import uuid
 import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -22,6 +22,7 @@ from app.ai.safety import money_amounts
 from app.knowledge.facts import FactSheet, money, spoken_money
 from app.sales import signals
 from app.sales.advisor import Advice, SalesAdvisor
+from app.sales.closing import CLAIMS_BOOKING, FAILED, ClosingConfig, next_step, read_closing
 from app.sales.playbook import Objection, Playbook, Stage
 from app.sales.scoring import ProductFit, Score, score
 from app.sales.state import Evidence, MessageLike, NameFinder, SalesState, as_pending, next_stage, persuading, read
@@ -122,12 +123,15 @@ class TurnPlan:
     meta: dict[str, Any] = field(default_factory=dict)
     features: FeatureCheck | None = None
     persuading: bool = False  # the customer said no, and the playbook allows another try
+    booked: bool = False  # a visit or callback really exists in the database
     asked_who: bool = False  # the customer asked whether they talk to a person or a machine
 
     def unwanted(self, sentence: str) -> str | None:
         """Why this sentence of the reply must be left out, if it must."""
         if signals.pressures(sentence):
             return "pressure"
+        if not self.booked and CLAIMS_BOOKING.search(sentence.replace("’", "'")):
+            return "unbacked_booking"
         if self.state.stop_calling is None and _NO_MORE_CALLS.search(sentence.replace("’", "'")):
             return "unbacked_promise"
         if not self.asked_who and _SAYS_AI.search(sentence.replace("’", "'")):
@@ -149,12 +153,14 @@ class TurnPlan:
 
 class SalesService:
     def __init__(
-        self, *, store: SalesStore, playbook: Playbook, advisor: SalesAdvisor | None, default_currency: str
+        self, *, store: SalesStore, playbook: Playbook, advisor: SalesAdvisor | None, default_currency: str,
+        closing: ClosingConfig | None = None,
     ) -> None:
         self.store = store
         self.playbook = playbook
         self.advisor = advisor
         self.default_currency = default_currency
+        self.closing = closing
         self._locks: weakref.WeakValueDictionary[uuid.UUID, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def _names(self) -> NameFinder:
@@ -162,7 +168,10 @@ class SalesService:
 
     # --- before the reply -------------------------------------------------------------------
 
-    async def plan(self, text: str, history: Sequence[MessageLike], snippets: list[KnowledgeSnippet]) -> TurnPlan:
+    async def plan(
+        self, text: str, history: Sequence[MessageLike], snippets: list[KnowledgeSnippet],
+        conversation_id: uuid.UUID | None = None,
+    ) -> TurnPlan:
         current = as_pending(text, history)
         names = await self._names()
         state = read([*history, current], names)
@@ -176,7 +185,7 @@ class SalesService:
         said = " ".join([*(m.content for m in history if str(getattr(m, "role", "")).endswith(("user", "USER"))), text])
         # The next step and the persuasion advice are ours to say, whichever product the customer chose.
         said = f"{said} {self.playbook.next_step} {self.playbook.after_no}"
-        return TurnPlan(
+        plan = TurnPlan(
             state=state,
             stage=stage,
             score=result,
@@ -189,6 +198,51 @@ class SalesService:
             reply=HUMAN_REPLY if just_asked else None,
             meta={"stage": stage.value, "score": result.total, "suggested_products": advice.suggested},
         )
+        if self.closing is not None and conversation_id is not None and plan.reply is None:
+            await self._close(plan, [*history, current], conversation_id)
+        return plan
+
+    async def _close(self, plan: TurnPlan, messages: list[Any], conversation_id: uuid.UUID) -> None:
+        """The closing step, if one is due: a fixed reply, and a booking saved before it is said."""
+        cfg = self.closing
+        assert cfg is not None
+        s = plan.state
+        if s.human_requested or s.stop_calling or (s.declined and not plan.persuading):
+            return
+        now = cfg.now()
+        c = read_closing(messages, now.date())
+        c.booked = await self.store.active_visit(conversation_id)
+        plan.booked = c.booked is not None or c.callback_saved
+        pid = s.selected or (list(s.discussed)[-1] if s.discussed else None)
+        product = s.discussed.get(pid or "")
+        times = await self.store.visit_times(now - timedelta(hours=1), now + timedelta(days=9))
+
+        def taken(start: datetime) -> int:
+            return sum(1 for t in times if start <= t < start + timedelta(hours=1))
+
+        step = next_step(c, cfg, product, taken, now)
+        if c.booked:
+            plan.guidance += (f"\n- A {cfg.label} is already {c.booked['status']} for {c.booked['when']}. "
+                              "Do not offer or book another one; ask if there is anything else.")
+        elif c.wanted is False and not c.visit_declined and plan.stage is Stage.NEXT_STEP:
+            plan.guidance += f"\n- Offer a {cfg.label}: ask \"Would you like to book a {cfg.label}?\""
+        if step is None:
+            return
+        if step.book is not None:
+            values = step.book | {"product_name": product}
+            if pid:
+                try:
+                    values["product_id"] = uuid.UUID(pid)
+                except ValueError:
+                    pass
+            try:
+                await self.store.book(conversation_id, values)
+                plan.booked = True
+            except Exception:
+                logger.exception("The booking could not be saved", extra={"conversation_id": str(conversation_id)})
+                step.reply, step.step = FAILED, "failed"
+        plan.reply = step.reply
+        plan.meta["closing"] = {"step": step.step}
 
     def guidance(self, s: SalesState, stage: Stage, fit: ProductFit | None) -> str:
         if stage is Stage.HUMAN_HANDOFF:

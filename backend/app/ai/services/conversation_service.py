@@ -163,7 +163,7 @@ class ConversationService:
         plan: TurnPlan | None = None
         if self.sales is not None:
             try:
-                plan = await self.sales.plan(text, everything, snippets)
+                plan = await self.sales.plan(text, everything, snippets, conversation_id=conversation.id)
                 snippets = plan.snippets
             except Exception:
                 logger.exception("Sales guidance failed", extra={"conversation_id": str(conversation.id)})

@@ -61,5 +61,9 @@ class Prospect(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # {"factor": {"points", "max", "reason"}}
     breakdown: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     do_not_call: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
+    # "manual" (a person entered it) or "openstreetmap" (found automatically, public data).
+    source: Mapped[str] = mapped_column(String(30), nullable=False, default="manual", server_default="manual")
+    # Website check: {"checked_at", "reachable", "status", "final_url", "title", "allowed_by_robots", "error"}
+    verification: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default=sql("'{}'::jsonb"))
     # Nobody is contacted in this phase; later outreach must record consent and opt-outs here.
     outreach_status: Mapped[str] = mapped_column(String(20), nullable=False, default="not_contacted", server_default="not_contacted")

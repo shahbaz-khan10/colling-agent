@@ -732,3 +732,17 @@ def test_telephony_is_off_by_default(client: TestClient) -> None:
     r = client.get("/api/v1/telephony/health")
     assert r.status_code == 200 and r.json()["status"] == "disabled"
     assert client.post("/api/v1/calls/outbound", json={}).status_code in (401, 503)
+
+
+@pytest.mark.parametrize("reason", ["busy (SIP 486)", "rejected (SIP 603)", "rejected (SIP 403)", "congestion (SIP 503)"])
+def test_busy_or_rejecting_colleague_returns_the_customer_to_the_ai(phones: Install, reason: str) -> None:
+    """Never reported as a success: the customer is back with the AI and hears the honest line."""
+    p = phones()
+    call_id, _ = p.answered()
+    assert p.post(call_id, "transfer", target="7002").status_code == 202
+    assert p.get(call_id)["handoff_status"] != "completed"  # ringing is not a transfer
+    p.emit(TransferFailed(uuid.UUID(call_id), reason))
+    call = p.until(call_id, status="in_progress", handoff_status="failed")
+    assert call["handoff_reason"] == reason
+    p.spoken(p.media(call_id, 1), 1)
+    p.listening(call_id)

@@ -218,3 +218,15 @@ def test_a_completed_hand_over_is_an_interaction(talk: Talk, office: Office) -> 
     assert office.admin.get(f"/leads/{call['lead_id']}")["wants_person"] is False
     kinds = [a["kind"] for a in office.admin.get(f"/customers/{call['customer']['id']}/timeline")["items"]]
     assert "interaction" in kinds
+
+
+def test_a_callback_asked_for_on_a_call_becomes_one_follow_up(talk: Talk, office: Office) -> None:  # noqa: F811
+    c = office.customer(phone_number=NUMBER, assigned_to=str(office.rep.id))
+    call = talk("I'm busy right now, please call me back tomorrow at 5 pm")
+    tasks = office.rep.get("/followups", customer_id=c["id"])["items"]
+    assert len(tasks) == 1 and tasks[0]["kind"] == "call" and tasks[0]["automatic"]
+    assert "call back tomorrow at 5 pm" in tasks[0]["notes"]
+    assert tasks[0]["due_at"].endswith(("12:00:00Z", "12:00:00+00:00"))  # 17:00 in Karachi
+    with get_sessionmaker()() as db:  # entering the call again adds nothing
+        assert enter_call(db, uuid.UUID(call["id"]), get_settings()) is False
+    assert len(office.rep.get("/followups", customer_id=c["id"])["items"]) == 1

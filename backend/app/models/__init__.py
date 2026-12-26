@@ -5,6 +5,7 @@ Planned for later phases: Campaign, Order, AIAgent.
 Each will reference `organizations.id`.
 """
 
+from app.models.appointment import Appointment
 from app.models.call import Call, CallDirection, CallStatus, DoNotCall, HandoffStatus
 from app.models.conversation import (
     Conversation,
@@ -37,6 +38,7 @@ from app.models.sales import Lead, LeadAssessment, LeadStatus, OutcomeType, Sale
 from app.models.user import User, UserRole, UserSession
 
 __all__ = [
+    "Appointment",
     "Call",
     "CallDirection",
     "CallStatus",

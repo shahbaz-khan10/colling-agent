@@ -16,9 +16,13 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from app.ai.services.llm_service import LLMService
 from app.auth.deps import CurrentUser, current_user
 from app.core.config import Settings, get_settings
+from app.core.exceptions import ServiceUnavailableError
 from app.intelligence import service
 from app.intelligence.report import markdown
+from app.intelligence.discovery import DiscoveryError, supported_industries
 from app.intelligence.schemas import (
+    DiscoverRequest,
+    DiscoverResult,
     MarketInfo,
     ProductOverview,
     ProspectCreate,
@@ -92,6 +96,28 @@ async def get_report(report_id: uuid.UUID, user: CurrentUser) -> ReportRead:
 @router.post("/reports/{report_id}/prospects", response_model=ProspectRead, status_code=201, summary="Score a company found in public sources")
 async def add_prospect(report_id: uuid.UUID, body: ProspectCreate, user: CurrentUser, settings: SettingsDep) -> ProspectRead:
     return ProspectRead.model_validate(await asyncio.to_thread(service.add_prospect, user, report_id, body, settings))
+
+
+class DiscoveryFailedError(ServiceUnavailableError):
+    code = "discovery_failed"
+
+
+@router.get("/discovery/industries", response_model=list[str], summary="Industries that automatic discovery can search")
+async def discovery_industries() -> list[str]:
+    return supported_industries()
+
+
+@router.post("/reports/{report_id}/discover", response_model=DiscoverResult, summary="Find companies on OpenStreetMap (free public data)")
+async def discover(report_id: uuid.UUID, body: DiscoverRequest, user: CurrentUser, settings: SettingsDep) -> DiscoverResult:
+    try:
+        return DiscoverResult.model_validate(await service.discover(user, report_id, body.city, body.industry, settings))
+    except DiscoveryError as exc:
+        raise DiscoveryFailedError(str(exc)) from exc
+
+
+@router.post("/reports/{report_id}/prospects/{prospect_id}/verify", response_model=ProspectRead, summary="Check the company website (respects robots.txt)")
+async def verify_prospect(report_id: uuid.UUID, prospect_id: uuid.UUID, user: CurrentUser) -> ProspectRead:
+    return ProspectRead.model_validate(await service.verify(user, report_id, prospect_id))
 
 
 @router.get("/reports/{report_id}/export", summary="Download the report as Markdown or JSON")

@@ -32,7 +32,8 @@ class STTTranscriber:
         text = "" if result.no_speech else result.text.strip()
         unclear = bool(text) and unclear_result(result, self._stt.settings.stt_unclear_logprob)
         if (folder := self._stt.settings.stt_capture_path) is not None:
-            await asyncio.to_thread(_capture, folder, samples, result, unclear)
+            days = self._stt.settings.stt_capture_retention_days
+            await asyncio.to_thread(_capture, folder, samples, result, unclear, days)
         return Transcript(
             text=text, language=result.language, low_confidence=result.has_low_confidence, unclear=unclear
         )
@@ -48,11 +49,26 @@ def unclear_result(result: Any, threshold: float) -> bool:
     return sum(w * lp for w, lp in scored) / weight < threshold
 
 
-def _capture(folder: Path, samples: np.ndarray, result: Any, unclear: bool) -> None:
-    """One utterance as Whisper received it, with what it heard (consented test recordings only)."""
+def expire_captures(folder: Path, days: int, now: float | None = None) -> int:
+    """Removes this folder's own recordings (.wav/.json) older than `days`. 0 = keep all."""
+    if days <= 0 or not folder.is_dir():
+        return 0
+    limit = (now or time.time()) - days * 86_400
+    removed = 0
+    for f in folder.iterdir():
+        if f.suffix in (".wav", ".json") and f.is_file() and f.stat().st_mtime < limit:
+            f.unlink()
+            removed += 1
+    return removed
+
+
+def _capture(folder: Path, samples: np.ndarray, result: Any, unclear: bool, retention_days: int = 0) -> None:
+    """One utterance as Whisper received it, with what it heard (consented test recordings only).
+    No phone number or caller identity is stored with it."""
     import soundfile as sf
 
     folder.mkdir(parents=True, exist_ok=True)
+    expire_captures(folder, retention_days)
     name = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
     sf.write(folder / f"{name}.wav", np.clip(samples, -1, 1), 16_000, subtype="PCM_16")
     info = {

@@ -117,8 +117,13 @@ class Settings(BaseSettings):
     # asked to say it again instead of the AI answering a guess (Whisper's own threshold is -1.0).
     stt_unclear_logprob: float = Field(default=-1.0, ge=-5.0, le=0.0)
     # Save every live utterance (16 kHz WAV + what was heard) in this folder, for accuracy testing
-    # with recordings the speakers agreed to. Empty = off. Never point it at a shared folder.
+    # with recordings the speakers agreed to. OFF unless BOTH are set: the folder, and
+    # STT_CAPTURE_CONSENT=true to confirm every speaker agreed. Never inside the web frontend.
     stt_capture_dir: str = ""
+    stt_capture_consent: bool = False
+    # Opt-in retention: recordings older than this many days are removed while capturing. 0 = keep
+    # everything (nothing is ever deleted unless this is set).
+    stt_capture_retention_days: int = Field(default=0, ge=0, le=3650)
     # Live calls: words given to the speech model up front so it hears them correctly. The names of the
     # active products are added to it.
     # Extra words for live speech recognition, before the product names. Empty by default: on noisy
@@ -226,6 +231,13 @@ class Settings(BaseSettings):
     sales_enabled: bool = True
     # JSON with stages, objection guidance and score weights; relative to the repository root.
     # Empty = the built-in playbook. See config/sales_playbook.example.json.
+    # Closing: the AI arranges a visit (test drive) or a callback. A visit is called "booked" only
+    # inside SALES_VISIT_HOURS and while a slot is free; without hours it is passed to the team
+    # as a request, never promised.
+    sales_closing_enabled: bool = True
+    sales_visit_label: str = Field(default="test drive", min_length=2, max_length=40)
+    sales_visit_hours: str = ""  # e.g. "Mon-Sat 10:00-18:00"
+    sales_visit_slots_per_hour: int = Field(default=2, ge=1, le=50)
     sales_playbook_file: str = ""
     # After a phone call, let the language model summarise it (when no other call is active).
     sales_analyze_after_call: bool = True
@@ -315,6 +327,14 @@ class Settings(BaseSettings):
         parse_weekly_hours(value)
         return value
 
+    @field_validator("sales_visit_hours")
+    @classmethod
+    def _validate_visit_hours(cls, value: str) -> str:
+        from app.core.hours import parse_weekly_hours
+
+        parse_weekly_hours(value)
+        return value
+
     @field_validator("telephony_timezone")
     @classmethod
     def _validate_timezone(cls, value: str) -> str:
@@ -378,11 +398,16 @@ class Settings(BaseSettings):
 
     @property
     def stt_capture_path(self) -> Path | None:
-        """STT_CAPTURE_DIR, relative paths from the repository root; None when capturing is off."""
-        if not self.stt_capture_dir.strip():
+        """STT_CAPTURE_DIR, relative paths from the repository root; None when capturing is off.
+
+        Off without explicit consent, and never in a folder the web frontend serves."""
+        if not self.stt_capture_dir.strip() or not self.stt_capture_consent:
             return None
         path = Path(self.stt_capture_dir.strip())
-        return path if path.is_absolute() else _REPO_ROOT / path
+        path = (path if path.is_absolute() else _REPO_ROOT / path).resolve()
+        if path.is_relative_to((_REPO_ROOT / "frontend").resolve()):
+            return None
+        return path
 
     @property
     def stt_model_path(self) -> Path:

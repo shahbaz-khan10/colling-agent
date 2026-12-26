@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { useAction, useLoad } from "@/components/crm/hooks";
 import { Dialog, Empty, Field, Loading, Problem, button, input, plainButton, when } from "@/components/crm/ui";
 import { get, post, put } from "@/lib/crmClient";
-import type { Basis, Finding, Market, ProductOverview, Prospect, Report, ReportSummary } from "@/types/intelligence";
+import type { Basis, DiscoverResult, Finding, Market, ProductOverview, Prospect, Report, ReportSummary } from "@/types/intelligence";
 
 const COUNTRIES = [
   "Pakistan", "United Arab Emirates", "Saudi Arabia", "United Kingdom", "United States", "India",
@@ -20,7 +20,57 @@ const BASIS: Record<Basis, { label: string; tone: string }> = {
   catalogue: { label: "Catalogue", tone: "bg-sky-50 text-sky-800 ring-sky-200" },
   ai_assumption: { label: "AI · unverified", tone: "bg-amber-50 text-amber-800 ring-amber-200" },
   rule_assumption: { label: "Rule · unverified", tone: "bg-violet-50 text-violet-800 ring-violet-200" },
+  verified_external: { label: "Verified external source", tone: "bg-emerald-50 text-emerald-800 ring-emerald-200" },
 };
+
+function SourceTag({ p }: { p: Prospect }) {
+  const v = p.verification ?? {};
+  const tags: [string, string][] = [];
+  tags.push(p.source === "openstreetmap" ? ["OpenStreetMap", "bg-sky-50 text-sky-800 ring-sky-200"] : ["Added by you", "bg-brand-50 text-brand-700 ring-brand-200"]);
+  if (v.checked_at) tags.push(v.reachable ? ["Website verified", "bg-emerald-50 text-emerald-800 ring-emerald-200"] : ["Website not verified", "bg-amber-50 text-amber-800 ring-amber-200"]);
+  return <>{tags.map(([t, tone]) => <span key={t} className={`rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${tone}`}>{t}</span>)}</>;
+}
+
+function DiscoverPanel({ report, onDone }: { report: Report; onDone: () => void }) {
+  const industries = useLoad("industries", () => get<string[]>("intelligence/discovery/industries"));
+  const [city, setCity] = useState("");
+  const [industry, setIndustry] = useState("");
+  const [result, setResult] = useState<DiscoverResult | null>(null);
+  const { busy, error, act } = useAction();
+  const run = async () => {
+    setResult(null);
+    await act(async () => {
+      const r = await post<DiscoverResult>(`intelligence/reports/${report.id}/discover`, { city, industry });
+      setResult(r);
+      onDone();
+    });
+  };
+  return (
+    <div className="mb-4 rounded-xl border border-slate-200 bg-white/60 p-4">
+      <p className="text-sm font-medium text-slate-800">Find companies automatically</p>
+      <p className="mt-1 text-xs text-slate-500">Searches OpenStreetMap (free, public business listings) in {report.country}. Only businesses, no private people. Everything found stays &quot;Not contacted&quot;.</p>
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <Field label="City"><input className={input} value={city} onChange={(e) => setCity(e.target.value)} placeholder="Lahore" /></Field>
+        <Field label="Industry">
+          <select className={input} value={industry} onChange={(e) => setIndustry(e.target.value)}>
+            <option value="">Choose…</option>
+            {(industries.data ?? []).map((i) => <option key={i} value={i}>{i}</option>)}
+          </select>
+        </Field>
+        <button type="button" className={button} disabled={busy || city.trim().length < 2 || !industry} onClick={() => void run()}>
+          {busy ? "Searching…" : "Find companies"}
+        </button>
+      </div>
+      {error && <p className="mt-2 text-sm text-red-700" role="alert">{error}</p>}
+      {result && (
+        <p className="mt-2 text-sm text-slate-600" role="status">
+          {result.found === 0 ? "No matching businesses are listed there yet. Try a bigger city or another industry." :
+            `Found ${result.found}: ${result.added} added, ${result.skipped_duplicates} already in this report. Source: ${result.source}.`}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const SECTIONS: [string, string][] = [
   ["industries", "Target industries"],
@@ -222,8 +272,10 @@ function FindingList({ items }: { items: Finding[] }) {
   );
 }
 
-function ProspectRow({ p }: { p: Prospect }) {
+function ProspectRow({ p, reportId, onChanged }: { p: Prospect; reportId: string; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
+  const { busy, error, act } = useAction();
+  const v = p.verification ?? {};
   return (
     <li className="rounded-xl border border-slate-200 bg-white/60">
       <button type="button" className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -234,6 +286,7 @@ function ProspectRow({ p }: { p: Prospect }) {
           </span>
         </span>
         <span className="flex items-center gap-2">
+          <SourceTag p={p} />
           {p.do_not_call && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200">Do not call</span>}
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">Not contacted</span>
           <ScoreBadge score={p.score} grade={p.grade} />
@@ -268,6 +321,21 @@ function ProspectRow({ p }: { p: Prospect }) {
                 </li>
               ))}
             </ul>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {p.website ? (
+              <button type="button" className={plainButton} disabled={busy}
+                onClick={() => void act(() => post(`intelligence/reports/${reportId}/prospects/${p.id}/verify`, {})).then((ok) => ok && onChanged())}>
+                {busy ? "Checking…" : v.checked_at ? "Check website again" : "Check website"}
+              </button>
+            ) : <span className="text-slate-400">No website to check</span>}
+            {v.checked_at && (
+              <span className="text-slate-600">
+                {v.reachable ? `Reachable${v.title ? `: “${v.title}”` : ""}` : `Not verified${v.error ? `: ${v.error}` : ""}`}
+                <span className="text-slate-400"> · {new Date(v.checked_at).toLocaleString()}</span>
+              </span>
+            )}
+            {error && <span className="text-red-700" role="alert">{error}</span>}
           </div>
           {p.contact_value && (
             <p className="text-slate-600">
@@ -402,8 +470,9 @@ function ReportView({ id }: { id: string }) {
           <p className="text-sm text-slate-600">Companies you found in public sources, scored against this profile. Nobody is called or e-mailed.</p>
           <button type="button" className={button} onClick={() => setAdding(true)}>Add company</button>
         </div>
-        {r.prospects.length === 0 ? <Empty>No companies yet. Use the strategy above to find some, then add them here.</Empty> : (
-          <ul className="space-y-2">{r.prospects.map((p) => <ProspectRow key={p.id} p={p} />)}</ul>
+        <DiscoverPanel report={r} onDone={() => void report.reload()} />
+        {r.prospects.length === 0 ? <Empty>No companies yet. Find some automatically above, or add one you know.</Empty> : (
+          <ul className="space-y-2">{r.prospects.map((p) => <ProspectRow key={p.id} p={p} reportId={r.id} onChanged={() => void report.reload()} />)}</ul>
         )}
       </Card>
       {adding && <ProspectDialog report={r} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); void report.reload(); }} />}

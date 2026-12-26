@@ -9,6 +9,7 @@ BASIS = {
     "catalogue": "from the product catalogue",
     "ai_assumption": "AI suggestion, unverified",
     "rule_assumption": "general rule, unverified",
+    "verified_external": "from an external public source (link given)",
 }
 TITLES = {
     "industries": "Target industries", "company_types": "Company types", "company_sizes": "Company sizes (employees)",
@@ -67,6 +68,12 @@ def markdown(report: dict[str, Any]) -> str:
         out += [f"### {pr['company_name']} — {pr['score']}/100 ({pr['grade']})", ""]
         details = [pr.get("industry"), pr.get("city"), pr.get("country"), pr.get("company_size") and f"{pr['company_size']} employees", pr.get("website")]
         out.append(" · ".join(d for d in details if d))
+        if pr.get("source") == "openstreetmap":
+            out.append("Found on OpenStreetMap (public map data); details not yet checked by a person.")
+        v = pr.get("verification") or {}
+        if v.get("checked_at"):
+            out.append(f"Website check: {'reachable' if v.get('reachable') else 'not verified'}"
+                       + (f" — {v['title']}" if v.get("title") else "") + (f" ({v['error']})" if v.get("error") else ""))
         if pr.get("do_not_call"):
             out.append("**On the Do Not Call list.**")
         out.append("")

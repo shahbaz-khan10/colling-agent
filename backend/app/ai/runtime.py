@@ -20,6 +20,7 @@ from app.database.session import get_sessionmaker
 from app.knowledge.retriever import ProductKnowledgeRetriever
 from app.sales.advisor import SalesAdvisor
 from app.sales.playbook import load_playbook
+from app.sales.closing import ClosingConfig
 from app.sales.service import SalesService
 from app.sales.store import SalesStore
 
@@ -64,6 +65,10 @@ def build_runtime(
             if catalogue and settings.knowledge_enabled
             else None,
             default_currency=settings.knowledge_default_currency,
+            closing=ClosingConfig(
+                label=settings.sales_visit_label, hours=settings.sales_visit_hours,
+                slots_per_hour=settings.sales_visit_slots_per_hour, timezone=settings.telephony_timezone,
+            ) if settings.sales_closing_enabled else None,
         )
     conversations = ConversationService(
         llm=llm, store=store, knowledge=knowledge or NoKnowledgeRetriever(), settings=settings, sales=sales

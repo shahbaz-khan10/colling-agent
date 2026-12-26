@@ -28,6 +28,7 @@ from app.core.logging import get_logger
 from app.crm.service import erase_customer, log, set_status
 from app.models import (
     Activity,
+    Appointment,
     ActivityKind,
     Call,
     CallDirection,
@@ -279,6 +280,35 @@ def _person_wanted(db: Session, call: Call, lead: Lead, customer: Customer, sett
     )
 
 
+def _appointments(db: Session, call: Call, lead: Lead | None, customer: Customer) -> None:
+    """Test drives and callbacks the AI arranged on this call become follow-ups (once each)."""
+    rows = db.scalars(
+        select(Appointment).where(
+            Appointment.conversation_id == call.conversation_id, Appointment.follow_up_id.is_(None),
+            Appointment.status.in_(("booked", "requested")),
+        ).order_by(Appointment.created_at)
+    ).all()
+    for appt in rows:
+        visit = appt.kind == "visit"
+        what = f"Test drive / visit{f': {appt.product_name}' if appt.product_name else ''}"
+        notes = (f"{what}, {appt.when_text}. Booked by the AI on a call." if appt.status == "booked"
+                 else f"{what}, {appt.when_text}. Requested on a call: call the customer to confirm the time.") if visit \
+            else f"The customer asked for a call back {appt.when_text}."
+        row = FollowUp(
+            id=uuid.uuid4(), organization_id=customer.organization_id, customer_id=customer.id,
+            lead_id=lead.id if lead else None,
+            kind=FollowUpKind.MEETING if visit and appt.status == "booked" else FollowUpKind.CALL,
+            status=FollowUpStatus.PENDING, notes=notes, automatic=True,
+            due_at=appt.starts_at or (call.ended_at or datetime.now(UTC)),
+            assigned_to=(lead.assigned_to if lead else None) or customer.assigned_to,
+        )
+        db.add(row)
+        db.flush()
+        appt.follow_up_id = row.id
+        log(db, customer, ActivityKind.FOLLOW_UP, notes, lead=lead, at=call.ended_at, follow_up_id=row.id,
+            call_id=call.id, data={"due_at": row.due_at.isoformat(), "status": "pending"})
+
+
 def enter_call(db: Session, call_id: uuid.UUID, settings: Settings) -> bool:
     """Enter one finished call. False when there is nothing to do, or no organization yet."""
     call = db.scalars(select(Call).where(Call.id == call_id).with_for_update()).first()
@@ -332,6 +362,8 @@ def enter_call(db: Session, call_id: uuid.UUID, settings: Settings) -> bool:
     db.flush()
     if call.handoff_status is HandoffStatus.COMPLETED:
         log(db, customer, ActivityKind.INTERACTION, "Talked to a colleague after the hand-over", lead=lead, at=call.ended_at, call_id=call.id)
+    if call.conversation_id and (lead is None or lead.status is not LeadStatus.DO_NOT_CONTACT):
+        _appointments(db, call, lead, customer)  # first: the person-wanted follow-up then sees it
     if lead is not None and assessment is not None and said:
         _learn(db, call, lead, customer, assessment, settings)
         _person_wanted(db, call, lead, customer, settings)

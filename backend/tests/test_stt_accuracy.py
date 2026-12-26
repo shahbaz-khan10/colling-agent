@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -104,3 +106,55 @@ async def test_clarifying_can_be_switched_off() -> None:
 )
 def test_word_error_rate(ref: str, hyp: str, errors: int) -> None:
     assert wer(ref, hyp)[0] == errors
+
+
+# --- recording needs explicit consent (security) --------------------------------------------
+
+
+def test_recording_is_off_by_default_and_needs_consent(tmp_path: Path) -> None:
+    from app.core.config import Settings
+
+    assert Settings().stt_capture_path is None
+    assert Settings(stt_capture_dir=str(tmp_path)).stt_capture_path is None  # folder alone: still off
+    assert Settings(stt_capture_dir=str(tmp_path), stt_capture_consent=True).stt_capture_path == tmp_path.resolve()
+
+
+def test_recordings_never_go_into_the_web_frontend() -> None:
+    from app.core.config import _REPO_ROOT, Settings
+
+    s = Settings(stt_capture_dir=str(_REPO_ROOT / "frontend" / "public" / "rec"), stt_capture_consent=True)
+    assert s.stt_capture_path is None
+
+
+def test_retention_is_opt_in_and_only_removes_old_recordings(tmp_path: Path) -> None:
+    import os
+    import time
+
+    from app.realtime.adapters import expire_captures
+
+    old, new, other = tmp_path / "a.wav", tmp_path / "b.wav", tmp_path / "notes.txt"
+    for f in (old, new, other):
+        f.write_text("x")
+    long_ago = time.time() - 40 * 86_400
+    os.utime(old, (long_ago, long_ago))
+    os.utime(other, (long_ago, long_ago))
+    assert expire_captures(tmp_path, 0) == 0 and old.exists()  # 0 = keep everything
+    assert expire_captures(tmp_path, 30) == 1
+    assert not old.exists() and new.exists() and other.exists()
+
+
+async def test_nothing_is_saved_without_consent(tmp_path: Path) -> None:
+    import numpy as np
+
+    from app.core.config import Settings
+    from app.realtime.adapters import STTTranscriber
+    from app.stt.providers.base import TranscriptionResult
+
+    class _Stt:
+        settings = Settings(stt_capture_dir=str(tmp_path))  # no consent
+
+        async def transcribe_samples(self, samples: Any, language: Any = None) -> TranscriptionResult:
+            return TranscriptionResult(text="Yes.", segments=(), language="en", language_probability=1.0, audio_duration_s=0.5, speech_duration_s=0.5, model="m", device="cpu", compute_type="int8")
+
+    await STTTranscriber(_Stt()).transcribe(np.zeros(1600, dtype=np.float32))  # type: ignore[arg-type]
+    assert list(tmp_path.iterdir()) == []

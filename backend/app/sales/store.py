@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.crm.service import set_status
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models import (
+    Appointment,
     Call,
     Conversation,
     ConversationChannel,
@@ -396,6 +397,49 @@ class SalesStore:
         return a
 
     # --- async API ---------------------------------------------------------------------------------
+
+    # --- closing: visits and callbacks --------------------------------------------------------
+
+    def _active_visit(self, conversation_id: uuid.UUID) -> dict[str, Any] | None:
+        with self._session_factory() as session:
+            row = session.scalars(
+                select(Appointment).where(
+                    Appointment.conversation_id == conversation_id, Appointment.kind == "visit",
+                    Appointment.status.in_(("booked", "requested")),
+                ).order_by(Appointment.created_at.desc()).limit(1)
+            ).first()
+            return {"status": row.status, "when": row.when_text, "product": row.product_name} if row else None
+
+    def _visit_times(self, start: datetime, end: datetime) -> list[datetime]:
+        with self._session_factory() as session:
+            return list(session.scalars(
+                select(Appointment.starts_at).where(
+                    Appointment.kind == "visit", Appointment.status == "booked",
+                    Appointment.starts_at >= start, Appointment.starts_at < end,
+                )
+            ).all())
+
+    def _book(self, conversation_id: uuid.UUID, values: dict[str, Any]) -> uuid.UUID:
+        with self._session_factory() as session:
+            if values["kind"] == "visit":  # one visit per conversation: a new one replaces the old
+                for old in session.scalars(select(Appointment).where(
+                    Appointment.conversation_id == conversation_id, Appointment.kind == "visit",
+                    Appointment.status.in_(("booked", "requested")),
+                )).all():
+                    old.status = "cancelled"
+            row = Appointment(conversation_id=conversation_id, **values)
+            session.add(row)
+            session.commit()
+            return row.id
+
+    async def active_visit(self, conversation_id: uuid.UUID) -> dict[str, Any] | None:
+        return await self._run(self._active_visit, conversation_id)
+
+    async def visit_times(self, start: datetime, end: datetime) -> list[datetime]:
+        return await self._run(self._visit_times, start, end)
+
+    async def book(self, conversation_id: uuid.UUID, values: dict[str, Any]) -> uuid.UUID:
+        return await self._run(self._book, conversation_id, values)
 
     async def messages(self, conversation_id: uuid.UUID) -> list[ConversationMessage]:
         return await self._run(self._messages, conversation_id)

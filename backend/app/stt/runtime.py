@@ -58,6 +58,10 @@ def build_stt_runtime(settings: Settings, provider: STTProvider | None = None) -
 async def start_stt_runtime(app: FastAPI, settings: Settings) -> STTRuntime:
     runtime = build_stt_runtime(settings)
     app.state.stt = runtime
+    if settings.stt_capture_path is not None:
+        logger.warning("live speech is being RECORDED for testing (STT_CAPTURE_DIR with consent); turn it off after testing")
+    elif settings.stt_capture_dir.strip():
+        logger.warning("STT_CAPTURE_DIR is set but recording is OFF: STT_CAPTURE_CONSENT is not true or the folder is not allowed")
     if settings.stt_preload_model:
         runtime.preload_task = asyncio.create_task(runtime.service.preload())
     return runtime

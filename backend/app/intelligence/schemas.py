@@ -129,7 +129,22 @@ class ProspectRead(BaseModel):
     breakdown: dict[str, Any]
     do_not_call: bool
     outreach_status: str
+    source: str = "manual"
+    verification: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class DiscoverRequest(BaseModel):
+    city: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+    industry: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+
+
+class DiscoverResult(BaseModel):
+    found: int
+    added: int
+    skipped_duplicates: int
+    source: str
+    prospects: list[ProspectRead]
 
 
 class ReportSummary(BaseModel):

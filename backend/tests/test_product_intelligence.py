@@ -362,3 +362,96 @@ def test_reports_of_another_organization_are_invisible(office: SimpleNamespace) 
     assert office.client.post(f"{API}/reports", json={"product_id": str(office.agent), "country": "Pakistan"}).status_code == 404
     with get_sessionmaker()() as db:
         assert db.scalar(select(ProductResearchReport.id).where(ProductResearchReport.id == uuid.UUID(rep["id"]))) is not None
+
+
+# --- automatic discovery, website checks, duplicates ----------------------------------------
+
+import httpx  # noqa: E402
+
+from app.intelligence import discovery  # noqa: E402
+
+
+def test_industries_map_to_public_map_categories() -> None:
+    assert discovery.tags_for("Car dealerships") == [("shop", "car")]
+    assert discovery.tags_for("Real estate agencies") == [("office", "estate_agent")]
+    assert discovery.tags_for("Quantum consulting") == []
+
+
+def test_overpass_query_cannot_be_injected() -> None:
+    q = discovery.overpass_query('Lahore"];out;', "Pakistan", [("shop", "car")])
+    assert '"^Lahoreout$"' in q and '];out;' not in q.split("\n")[2] and 'nwr["shop"="car"]["name"](around.city:15000)' in q
+
+
+def test_only_named_businesses_are_kept_with_their_source() -> None:
+    data = {"elements": [
+        {"type": "node", "id": 1, "tags": {"name": "Example Motors", "shop": "car", "website": "examplemotors.pk", "phone": "+92 42 111 000 000;+92 300"}},
+        {"type": "way", "id": 2, "tags": {"shop": "car"}},  # no name: skipped
+    ]}
+    (f,) = discovery.parse_elements(data, "Car dealerships", "Lahore", "Pakistan")
+    assert f.company_name == "Example Motors" and f.website == "https://examplemotors.pk" and f.phone == "+92 42 111 000 000"
+    assert f.source_url == "https://www.openstreetmap.org/node/1" and f.tag == "shop=car"
+
+
+def test_private_addresses_are_never_fetched() -> None:
+    assert not discovery.public_host("http://localhost/admin")
+    assert not discovery.public_host("http://127.0.0.1:8000/")
+    assert not discovery.public_host("http://169.254.169.254/latest")
+
+
+def _transport(pages: dict[str, httpx.Response]) -> httpx.AsyncClient:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return pages.get(str(request.url), httpx.Response(404))
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+
+@pytest.mark.anyio
+async def test_website_check_reads_the_title_and_respects_robots() -> None:
+    ok = _transport({"https://ex.pk/robots.txt": httpx.Response(200, text="User-agent: *\nAllow: /"),
+                     "https://ex.pk/": httpx.Response(200, html="<html><title> Example Motors | Lahore </title></html>")})
+    r = await discovery.verify_website("https://ex.pk/", ok, check_host=False)
+    assert r["reachable"] and r["title"] == "Example Motors | Lahore" and r["allowed_by_robots"]
+    blocked = _transport({"https://ex.pk/robots.txt": httpx.Response(200, text="User-agent: *\nDisallow: /")})
+    r = await discovery.verify_website("https://ex.pk/", blocked, check_host=False)
+    assert not r["reachable"] and r["allowed_by_robots"] is False and "robots.txt" in r["error"]
+    assert (await discovery.verify_website("http://127.0.0.1/", ok))["error"] == "The address is not a public website"
+
+
+@pytest_db
+def test_the_same_company_is_never_added_twice(office: SimpleNamespace) -> None:
+    c = office.client
+    rep = c.post(f"{API}/reports", json={"product_id": str(office.agent), "country": "Pakistan"}).json()
+    url = f"{API}/reports/{rep['id']}/prospects"
+    assert c.post(url, json={"company_name": "Example Motors (Pvt) Ltd", "website": "https://www.examplemotors.pk"}).status_code == 201
+    assert c.post(url, json={"company_name": "example motors"}).status_code == 409
+    r = c.post(url, json={"company_name": "Another Name", "website": "https://examplemotors.pk/about"})
+    assert r.status_code == 409 and "already in this report" in r.text
+
+
+@pytest_db
+def test_discovered_companies_are_scored_sourced_and_not_contacted(office: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake(city: str, country: str, industry: str) -> list[discovery.Found]:
+        assert (city, country) == ("Lahore", "Pakistan")
+        found = discovery.Found("Example Motors", industry, city, country, "https://examplemotors.pk", "+92 42 111 000 000",
+                                "https://www.openstreetmap.org/node/1", "shop=car")
+        return [found, found]  # the second is a duplicate
+
+    monkeypatch.setattr(discovery, "discover", fake)
+    c = office.client
+    rep = c.post(f"{API}/reports", json={"product_id": str(office.agent), "country": "Pakistan"}).json()
+    r = c.post(f"{API}/reports/{rep['id']}/discover", json={"city": "Lahore", "industry": "Car dealerships"})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert (res["found"], res["added"], res["skipped_duplicates"]) == (2, 1, 1)
+    (p,) = res["prospects"]
+    assert p["source"] == "openstreetmap" and p["outreach_status"] == "not_contacted"
+    assert p["evidence"][0]["source_url"] == "https://www.openstreetmap.org/node/1"
+    assert p["breakdown"]["industry_relevance"]["points"] == 25  # Car dealerships is the seller's market
+    assert p["breakdown"]["contact_reliability"]["points"] == 6  # published, but not on the company's own site
+
+
+@pytest_db
+def test_discovery_errors_are_explained(office: SimpleNamespace) -> None:
+    rep = office.client.post(f"{API}/reports", json={"product_id": str(office.agent), "country": "Pakistan"}).json()
+    r = office.client.post(f"{API}/reports/{rep['id']}/discover", json={"city": "Lahore", "industry": "Quantum consulting"})
+    assert r.status_code == 503 and "No public map category" in r.text

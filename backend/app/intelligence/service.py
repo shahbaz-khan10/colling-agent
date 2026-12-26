@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 
 from app.core.config import Settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.database.session import get_sessionmaker
 from app.ai.services.llm_service import LLMService
 from app.intelligence.analysis import ProductFacts
@@ -28,6 +28,36 @@ class ProductNotFoundError(NotFoundError):
 
 class ReportNotFoundError(NotFoundError):
     code = "report_not_found"
+
+
+class ProspectNotFoundError(NotFoundError):
+    code = "prospect_not_found"
+
+
+class DuplicateProspectError(ConflictError):
+    code = "duplicate_prospect"
+
+
+_SUFFIX = re.compile(r"\b(?:pvt|private|ltd|limited|llc|inc|co|company|corp|corporation|plc|smc)\b")
+
+
+def company_key(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", _SUFFIX.sub("", name.lower()))
+
+
+def domain_of(url: str | None) -> str:
+    from urllib.parse import urlparse
+
+    host = urlparse(url or "").netloc.lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _duplicate(db: Any, report_id: uuid.UUID, name: str, website: str | None) -> Prospect | None:
+    key, domain = company_key(name), domain_of(website)
+    for p in db.scalars(select(Prospect).where(Prospect.report_id == report_id)).all():
+        if (key and company_key(p.company_name) == key) or (domain and domain_of(p.website) == domain):
+            return p
+    return None
 
 
 def _visible(org: uuid.UUID) -> Any:
@@ -155,9 +185,11 @@ def _digits(value: str) -> str:
     return re.sub(r"\D", "", value)
 
 
-def add_prospect(user: User, report_id: uuid.UUID, body: ProspectCreate, settings: Settings) -> dict[str, Any]:
+def add_prospect(user: User, report_id: uuid.UUID, body: ProspectCreate, settings: Settings, source: str = "manual") -> dict[str, Any]:
     with get_sessionmaker()() as db:
         r = _report(db, user.organization_id, report_id)
+        if (same := _duplicate(db, r.id, body.company_name, body.website)) is not None:
+            raise DuplicateProspectError(f'"{same.company_name}" is already in this report.')
         evidence = [e.model_dump(mode="json") for e in body.evidence]
         candidate = Candidate(**(body.model_dump(exclude={"evidence"}) | {"evidence": evidence}))
         total, breakdown = score(candidate, {"profile": r.content["profile"], "terms": r.content.get("terms"), "country": r.country})
@@ -170,8 +202,62 @@ def add_prospect(user: User, report_id: uuid.UUID, body: ProspectCreate, setting
             blocked = bool(db.scalar(select(DoNotCall.id).where(DoNotCall.phone_number.in_(wanted)).limit(1))) or any(
                 _digits(n).endswith(digits[-9:]) for n in db.scalars(select(DoNotCall.phone_number)).all() if len(digits) >= 9
             )
-        p = Prospect(report_id=r.id, **body.model_dump(exclude={"evidence"}), evidence=evidence, score=total, breakdown=breakdown, do_not_call=blocked)
+        p = Prospect(report_id=r.id, **body.model_dump(exclude={"evidence"}), evidence=evidence, score=total, breakdown=breakdown,
+                     do_not_call=blocked, source=source)
         db.add(p)
         db.commit()
         db.refresh(p)
         return _prospect_dict(p)
+
+
+async def discover(user: User, report_id: uuid.UUID, city: str, industry: str, settings: Settings) -> dict[str, Any]:
+    """Companies from OpenStreetMap, scored and saved as NOT CONTACTED; duplicates are skipped."""
+    from app.intelligence import discovery
+    from app.intelligence.schemas import Evidence
+
+    def country() -> str:
+        with get_sessionmaker()() as db:
+            return _report(db, user.organization_id, report_id).country
+
+    found = await discovery.discover(city, await asyncio.to_thread(country), industry)
+    added: list[dict[str, Any]] = []
+    skipped = 0
+    for f in found:
+        body = ProspectCreate(
+            company_name=f.company_name, industry=f.industry, country=f.country, city=f.city, website=f.website,
+            evidence=[Evidence(finding=f"Listed on OpenStreetMap as {f.tag} in {f.city}", source_url=f.source_url, observed_on=None)],
+            contact_channel="business_phone" if f.phone and len(re.sub(r"\D", "", f.phone)) >= 6 else None,
+            contact_value=f.phone if f.phone and len(re.sub(r"\D", "", f.phone)) >= 6 else None,
+            contact_source_url=f.source_url if f.phone and len(re.sub(r"\D", "", f.phone)) >= 6 else None,
+        )
+        try:
+            added.append(await asyncio.to_thread(add_prospect, user, report_id, body, settings, "openstreetmap"))
+        except DuplicateProspectError:
+            skipped += 1
+    return {"found": len(found), "added": len(added), "skipped_duplicates": skipped, "source": "OpenStreetMap (ODbL)", "prospects": added}
+
+
+async def verify(user: User, report_id: uuid.UUID, prospect_id: uuid.UUID) -> dict[str, Any]:
+    from app.intelligence.discovery import verify_website
+
+    def load() -> str | None:
+        with get_sessionmaker()() as db:
+            _report(db, user.organization_id, report_id)
+            p = db.scalar(select(Prospect).where(Prospect.id == prospect_id, Prospect.report_id == report_id))
+            if p is None:
+                raise ProspectNotFoundError("Prospect not found.")
+            return p.website
+
+    website = await asyncio.to_thread(load)
+    result = await verify_website(website) if website else {"reachable": False, "error": "No website given"}
+
+    def save() -> dict[str, Any]:
+        with get_sessionmaker()() as db:
+            p = db.get(Prospect, prospect_id)
+            assert p is not None
+            p.verification = result
+            db.commit()
+            db.refresh(p)
+            return _prospect_dict(p)
+
+    return await asyncio.to_thread(save)

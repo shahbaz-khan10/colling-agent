@@ -1,4 +1,4 @@
-export type Basis = "seller" | "catalogue" | "ai_assumption" | "rule_assumption";
+export type Basis = "seller" | "catalogue" | "ai_assumption" | "rule_assumption" | "verified_external";
 
 export interface Finding {
   value: string;
@@ -54,7 +54,27 @@ export interface Prospect {
   breakdown: Record<string, Factor>;
   do_not_call: boolean;
   outreach_status: string;
+  source?: string;
+  verification?: Verification;
   created_at: string;
+}
+
+export interface Verification {
+  checked_at?: string;
+  reachable?: boolean;
+  status?: number;
+  final_url?: string;
+  title?: string | null;
+  allowed_by_robots?: boolean;
+  error?: string;
+}
+
+export interface DiscoverResult {
+  found: number;
+  added: number;
+  skipped_duplicates: number;
+  source: string;
+  prospects: Prospect[];
 }
 
 export interface Strategy {
