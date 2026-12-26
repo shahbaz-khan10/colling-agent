@@ -12,6 +12,7 @@ import type { Call, CallDetail, Lead, LeadDetail, Page, Playbook } from "@/types
 import { ACTIVE_CALL_STATUSES } from "@/types/crm";
 
 import { LogoMark } from "@/components/Logo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 import s from "./workspace.module.css";
 
@@ -233,6 +234,7 @@ export function CallWorkspace() {
             <button type="button" className={s.link} onClick={() => void signOut()}>
               Sign out
             </button>
+            <ThemeToggle />
           </div>
         </div>
 

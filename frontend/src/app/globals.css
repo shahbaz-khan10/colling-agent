@@ -61,6 +61,7 @@ body {
 
 html {
   color-scheme: light;
+  --wash: 245 251 248; /* colour laid over the intro video */
 }
 
 body {
@@ -109,6 +110,174 @@ dialog {
 dialog::backdrop {
   background: rgb(6 32 26 / 0.35);
   backdrop-filter: blur(4px);
+}
+
+/* ---------- Dark theme ----------
+ * Chosen with the sun/moon button (saved in localStorage "theme"); set on <html data-theme>.
+ * The slate scale is turned around (50 is the darkest), so text and backgrounds written with
+ * slate classes swap by themselves; tints of the status colours become see-through glows.
+ */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #07140f;
+  --color-surface: #0d1f19;
+  --color-surface-raised: #11261f;
+  --wash: 7 20 15;
+
+  --color-slate-50: #0f2019;
+  --color-slate-100: #142821;
+  --color-slate-200: #1f362d;
+  --color-slate-300: #2c463b;
+  --color-slate-400: #64837a;
+  --color-slate-500: #8ba79b;
+  --color-slate-600: #a9c2b7;
+  --color-slate-700: #c6d9d0;
+  --color-slate-800: #dde9e3;
+  --color-slate-900: #edf5f1;
+  --color-slate-950: #f6fbf8;
+
+  --color-brand-50: #0b2a20;
+  --color-brand-100: #0f3a2b;
+  --color-brand-200: #17563f;
+  --color-brand-700: #5fd3a8;
+  --color-brand-800: #9fe6c9;
+  --color-brand-900: #cdf3e3;
+  --color-indigo-50: #0b2a20;
+  --color-indigo-100: #0f3a2b;
+  --color-indigo-200: #17563f;
+  --color-indigo-700: #5fd3a8;
+  --color-indigo-800: #9fe6c9;
+  --color-indigo-900: #cdf3e3;
+
+  --color-emerald-50: color-mix(in oklab, var(--color-emerald-500) 12%, transparent);
+  --color-emerald-100: color-mix(in oklab, var(--color-emerald-500) 20%, transparent);
+  --color-emerald-200: color-mix(in oklab, var(--color-emerald-500) 34%, transparent);
+  --color-emerald-700: var(--color-emerald-300);
+  --color-emerald-800: var(--color-emerald-300);
+  --color-emerald-900: var(--color-emerald-300);
+  --color-green-50: color-mix(in oklab, var(--color-green-500) 12%, transparent);
+  --color-green-100: color-mix(in oklab, var(--color-green-500) 20%, transparent);
+  --color-green-200: color-mix(in oklab, var(--color-green-500) 34%, transparent);
+  --color-green-700: var(--color-green-300);
+  --color-green-800: var(--color-green-300);
+  --color-green-900: var(--color-green-300);
+  --color-amber-50: color-mix(in oklab, var(--color-amber-500) 12%, transparent);
+  --color-amber-100: color-mix(in oklab, var(--color-amber-500) 20%, transparent);
+  --color-amber-200: color-mix(in oklab, var(--color-amber-500) 34%, transparent);
+  --color-amber-700: var(--color-amber-300);
+  --color-amber-800: var(--color-amber-300);
+  --color-amber-900: var(--color-amber-300);
+  --color-yellow-50: color-mix(in oklab, var(--color-yellow-500) 12%, transparent);
+  --color-yellow-100: color-mix(in oklab, var(--color-yellow-500) 20%, transparent);
+  --color-yellow-200: color-mix(in oklab, var(--color-yellow-500) 34%, transparent);
+  --color-yellow-700: var(--color-yellow-300);
+  --color-yellow-800: var(--color-yellow-300);
+  --color-yellow-900: var(--color-yellow-300);
+  --color-rose-50: color-mix(in oklab, var(--color-rose-500) 12%, transparent);
+  --color-rose-100: color-mix(in oklab, var(--color-rose-500) 20%, transparent);
+  --color-rose-200: color-mix(in oklab, var(--color-rose-500) 34%, transparent);
+  --color-rose-700: var(--color-rose-300);
+  --color-rose-800: var(--color-rose-300);
+  --color-rose-900: var(--color-rose-300);
+  --color-red-50: color-mix(in oklab, var(--color-red-500) 12%, transparent);
+  --color-red-100: color-mix(in oklab, var(--color-red-500) 20%, transparent);
+  --color-red-200: color-mix(in oklab, var(--color-red-500) 34%, transparent);
+  --color-red-700: var(--color-red-300);
+  --color-red-800: var(--color-red-300);
+  --color-red-900: var(--color-red-300);
+  --color-sky-50: color-mix(in oklab, var(--color-sky-500) 12%, transparent);
+  --color-sky-100: color-mix(in oklab, var(--color-sky-500) 20%, transparent);
+  --color-sky-200: color-mix(in oklab, var(--color-sky-500) 34%, transparent);
+  --color-sky-700: var(--color-sky-300);
+  --color-sky-800: var(--color-sky-300);
+  --color-sky-900: var(--color-sky-300);
+  --color-blue-50: color-mix(in oklab, var(--color-blue-500) 12%, transparent);
+  --color-blue-100: color-mix(in oklab, var(--color-blue-500) 20%, transparent);
+  --color-blue-200: color-mix(in oklab, var(--color-blue-500) 34%, transparent);
+  --color-blue-700: var(--color-blue-300);
+  --color-blue-800: var(--color-blue-300);
+  --color-blue-900: var(--color-blue-300);
+  --color-violet-50: color-mix(in oklab, var(--color-violet-500) 12%, transparent);
+  --color-violet-100: color-mix(in oklab, var(--color-violet-500) 20%, transparent);
+  --color-violet-200: color-mix(in oklab, var(--color-violet-500) 34%, transparent);
+  --color-violet-700: var(--color-violet-300);
+  --color-violet-800: var(--color-violet-300);
+  --color-violet-900: var(--color-violet-300);
+  --color-purple-50: color-mix(in oklab, var(--color-purple-500) 12%, transparent);
+  --color-purple-100: color-mix(in oklab, var(--color-purple-500) 20%, transparent);
+  --color-purple-200: color-mix(in oklab, var(--color-purple-500) 34%, transparent);
+  --color-purple-700: var(--color-purple-300);
+  --color-purple-800: var(--color-purple-300);
+  --color-purple-900: var(--color-purple-300);
+  --color-orange-50: color-mix(in oklab, var(--color-orange-500) 12%, transparent);
+  --color-orange-100: color-mix(in oklab, var(--color-orange-500) 20%, transparent);
+  --color-orange-200: color-mix(in oklab, var(--color-orange-500) 34%, transparent);
+  --color-orange-700: var(--color-orange-300);
+  --color-orange-800: var(--color-orange-300);
+  --color-orange-900: var(--color-orange-300);
+  --color-teal-50: color-mix(in oklab, var(--color-teal-500) 12%, transparent);
+  --color-teal-100: color-mix(in oklab, var(--color-teal-500) 20%, transparent);
+  --color-teal-200: color-mix(in oklab, var(--color-teal-500) 34%, transparent);
+  --color-teal-700: var(--color-teal-300);
+  --color-teal-800: var(--color-teal-300);
+  --color-teal-900: var(--color-teal-300);
+  --color-cyan-50: color-mix(in oklab, var(--color-cyan-500) 12%, transparent);
+  --color-cyan-100: color-mix(in oklab, var(--color-cyan-500) 20%, transparent);
+  --color-cyan-200: color-mix(in oklab, var(--color-cyan-500) 34%, transparent);
+  --color-cyan-700: var(--color-cyan-300);
+  --color-cyan-800: var(--color-cyan-300);
+  --color-cyan-900: var(--color-cyan-300);
+  --color-lime-50: color-mix(in oklab, var(--color-lime-500) 12%, transparent);
+  --color-lime-100: color-mix(in oklab, var(--color-lime-500) 20%, transparent);
+  --color-lime-200: color-mix(in oklab, var(--color-lime-500) 34%, transparent);
+  --color-lime-700: var(--color-lime-300);
+  --color-lime-800: var(--color-lime-300);
+  --color-lime-900: var(--color-lime-300);
+  --color-pink-50: color-mix(in oklab, var(--color-pink-500) 12%, transparent);
+  --color-pink-100: color-mix(in oklab, var(--color-pink-500) 20%, transparent);
+  --color-pink-200: color-mix(in oklab, var(--color-pink-500) 34%, transparent);
+  --color-pink-700: var(--color-pink-300);
+  --color-pink-800: var(--color-pink-300);
+  --color-pink-900: var(--color-pink-300);
+  --color-fuchsia-50: color-mix(in oklab, var(--color-fuchsia-500) 12%, transparent);
+  --color-fuchsia-100: color-mix(in oklab, var(--color-fuchsia-500) 20%, transparent);
+  --color-fuchsia-200: color-mix(in oklab, var(--color-fuchsia-500) 34%, transparent);
+  --color-fuchsia-700: var(--color-fuchsia-300);
+  --color-fuchsia-800: var(--color-fuchsia-300);
+  --color-fuchsia-900: var(--color-fuchsia-300);
+}
+
+html[data-theme="dark"] body {
+  background-image:
+    radial-gradient(48rem 32rem at -8% -12%, rgb(226 166 42 / 0.10), transparent 60%),
+    radial-gradient(56rem 36rem at 108% 4%, rgb(19 171 123 / 0.18), transparent 62%),
+    radial-gradient(48rem 30rem at 60% 115%, rgb(19 166 184 / 0.12), transparent 60%),
+    radial-gradient(rgb(220 255 240 / 0.05) 1px, transparent 1px);
+}
+
+/* White surfaces written as bg-white become the dark surface. */
+html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .hover\:bg-white:hover { background-color: var(--color-surface); }
+html[data-theme="dark"] .bg-white\/90,
+html[data-theme="dark"] .bg-white\/80 { background-color: rgb(13 31 25 / 0.85); }
+html[data-theme="dark"] .bg-white\/75,
+html[data-theme="dark"] .bg-white\/70,
+html[data-theme="dark"] .hover\:bg-white\/70:hover,
+html[data-theme="dark"] .bg-white\/50 { background-color: rgb(13 31 25 / 0.7); }
+html[data-theme="dark"] .border-white\/40 { border-color: rgb(255 255 255 / 0.06); }
+html[data-theme="dark"] .panel {
+  background-color: rgb(13 31 25 / 0.72);
+  border-color: rgb(120 200 170 / 0.12);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 36px -18px rgb(0 0 0 / 0.6);
+}
+html[data-theme="dark"] .bg-slate-950\/30 { background-color: rgb(0 0 0 / 0.55); }
+html[data-theme="dark"] dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+html[data-theme="dark"] ::selection { background: rgb(47 191 140 / 0.35); }
+
+/* Smooth switch between the themes (not on first paint). */
+html.theme-switching,
+html.theme-switching * {
+  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease !important;
 }
 
 @layer components {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Field, Problem, button, input } from "@/components/crm/ui";
 import { Logo, LogoMark } from "@/components/Logo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { APP_NAME } from "@/lib/config";
 import { post } from "@/lib/crmClient";
 import type { User } from "@/types/crm";
@@ -72,7 +73,8 @@ export function SignInIntro({ onDone }: { onDone: (user: User) => void }) {
             ))}
           </nav>
 
-          <div className="relative ml-auto">
+          <div className="relative ml-auto flex items-center gap-3">
+            <ThemeToggle className="intro-item" />
             <button
               type="button"
               onClick={() => toggle(!open)}
@@ -89,7 +91,6 @@ export function SignInIntro({ onDone }: { onDone: (user: User) => void }) {
 
       <section id="top" className="relative flex min-h-[calc(100vh-4rem)] items-center overflow-hidden">
         <HeroVideo />
-        <Network />
 
         <div className="relative mx-auto grid w-full max-w-7xl items-center gap-12 px-6 py-16 lg:grid-cols-[1.1fr_1fr]">
           <div>
@@ -246,8 +247,8 @@ function HeroVideo() {
         poster="/intro/call-center.jpg"
         autoPlay muted loop playsInline
       />
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgb(245_251_248/0.96)_0%,rgb(245_251_248/0.86)_38%,rgb(245_251_248/0.35)_68%,rgb(245_251_248/0.15)_100%)]" />
-      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(245_251_248/0.5)_0%,transparent_25%,transparent_70%,rgb(245_251_248/0.95)_100%)]" />
+      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgb(var(--wash)/0.96)_0%,rgb(var(--wash)/0.86)_38%,rgb(var(--wash)/0.35)_68%,rgb(var(--wash)/0.15)_100%)]" />
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgb(var(--wash)/0.5)_0%,transparent_25%,transparent_70%,rgb(var(--wash)/0.95)_100%)]" />
       <div className="absolute inset-0 bg-[radial-gradient(40rem_28rem_at_0%_0%,rgb(250_226_160/0.35),transparent_60%)]" />
     </div>
   );
@@ -334,53 +335,3 @@ export function Splash() {
   );
 }
 
-/** A slowly drifting web of dots and lines that draws itself in, over the right of the hero. */
-function Network() {
-  const { nodes, edges } = useMemo(() => {
-    let seed = 7;
-    const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-    const nodes = Array.from({ length: 52 }, () => {
-      const angle = rand() * Math.PI * 2;
-      const radius = Math.sqrt(rand()) * 360;
-      return { x: 820 + Math.cos(angle) * radius * 1.1, y: 380 + Math.sin(angle) * radius, r: 1.6 + rand() * 2.6 };
-    });
-    const edges: [number, number][] = [];
-    nodes.forEach((a, i) => {
-      nodes
-        .map((b, j) => ({ j, d: (a.x - b.x) ** 2 + (a.y - b.y) ** 2 }))
-        .filter(({ j }) => j !== i)
-        .sort((p, q) => p.d - q.d)
-        .slice(0, 2)
-        .forEach(({ j }) => {
-          if (!edges.some(([p, q]) => (p === j && q === i) || (p === i && q === j))) edges.push([i, j]);
-        });
-    });
-    return { nodes, edges };
-  }, []);
-
-  return (
-    <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1200 760" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <g className="network-drift">
-        {edges.map(([a, b], i) => (
-          <line
-            key={`${a}-${b}`}
-            x1={nodes[a].x} y1={nodes[a].y} x2={nodes[b].x} y2={nodes[b].y}
-            pathLength={1}
-            className="network-line"
-            stroke={i % 3 === 0 ? "#e2a62a" : "#13ab7b"}
-            style={{ animationDelay: `${300 + i * 25}ms` }}
-          />
-        ))}
-        {nodes.map((n, i) => (
-          <circle
-            key={i}
-            cx={n.x} cy={n.y} r={n.r}
-            className="network-dot"
-            fill={i % 4 === 0 ? "#e2a62a" : "#13ab7b"}
-            style={{ animationDelay: `${(i % 9) * 0.4}s, ${400 + i * 20}ms` }}
-          />
-        ))}
-      </g>
-    </svg>
-  );
-}

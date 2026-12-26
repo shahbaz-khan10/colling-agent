@@ -40,9 +40,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                           : "text-slate-600 hover:bg-white/70 hover:text-slate-900"
                       }`}
                     >
-                      {active && (
-                        <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-gradient-to-b from-brand-400 to-accent-400" aria-hidden="true" />
-                      )}
                       <Icon
                         name={item.icon}
                         className={`h-[18px] w-[18px] shrink-0 ${active ? "text-brand-600" : "text-slate-500 group-hover:text-slate-700"}`}

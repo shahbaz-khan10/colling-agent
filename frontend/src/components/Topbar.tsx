@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 
 import { Icon } from "@/components/Icon";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { useSystemStatus } from "@/components/StatusProvider";
 import { NAV_ITEMS } from "@/lib/navigation";
 
@@ -46,6 +47,7 @@ export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
           <span className="hidden sm:inline">API</span>
           <StatusBadge state={apiState} />
         </div>
+        <ThemeToggle />
       </div>
     </header>
   );

@@ -8,7 +8,7 @@ import type { Count } from "@/types/analytics";
 
 /** Checked for colour-blind readers; always used in this order. */
 export const COLORS = ["#13ab7b", "#e2a62a", "#13a6b8", "#8b5cf6"] as const;
-const GRID = "#dbe8e1";
+const GRID = "var(--color-slate-200)";
 const HEIGHT = 240;
 const PAD = { top: 12, right: 14, bottom: 26, left: 46 };
 
@@ -127,7 +127,7 @@ export function TimeChart<P extends { start: string }>({ title, points, series, 
                   </text>
                 ),
             )}
-            {shown !== null && <line x1={x(shown)} x2={x(shown)} y1={PAD.top} y2={PAD.top + plotH} stroke="#8aa69a" />}
+            {shown !== null && <line x1={x(shown)} x2={x(shown)} y1={PAD.top} y2={PAD.top + plotH} stroke="var(--color-slate-400)" />}
             {kind === "columns"
               ? values.map((row, i) => (
                   <Column key={points[i].start} row={row} x={x(i)} width={Math.min(24, Math.max(1, band * 0.7))} y={y} strong={shown === i} />
