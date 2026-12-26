@@ -154,7 +154,7 @@ export function ProductForm({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:p-8">
+    <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-slate-950/30 p-4 sm:p-8">
       <form
         onSubmit={save}
         role="dialog"

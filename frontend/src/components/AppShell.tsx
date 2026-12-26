@@ -28,14 +28,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <StatusProvider>
       <div className="min-h-full">
         {/* Desktop sidebar */}
-        <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200/70 bg-surface/70 backdrop-blur-xl lg:block">
+        <aside data-shell="sidebar" className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200/70 bg-surface/70 backdrop-blur-xl lg:block">
           <Sidebar />
         </aside>
 
         {/* Mobile drawer */}
         {mobileOpen && (
           <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true">
-            <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
+            <div className="absolute inset-0 bg-slate-950/30 backdrop-blur-sm" onClick={() => setMobileOpen(false)} />
             <aside className="absolute inset-y-0 left-0 w-64 border-r border-slate-200 bg-surface shadow-2xl">
               <button
                 type="button"

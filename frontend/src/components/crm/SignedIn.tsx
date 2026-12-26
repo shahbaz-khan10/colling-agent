@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
-import { Field, Loading, Problem, button, input } from "@/components/crm/ui";
-import { Icon } from "@/components/Icon";
+import { SignInIntro, Splash } from "@/components/crm/SignInIntro";
+import { Problem } from "@/components/crm/ui";
 import { CrmError, get, post } from "@/lib/crmClient";
 import type { Colleague, Reminders, User } from "@/types/crm";
 
@@ -21,6 +21,23 @@ interface Session {
 
 const SessionContext = createContext<Session | null>(null);
 
+/** The first time the app opens in a tab, the splash stays up at least this long. */
+const SPLASH_MS = 1300;
+
+/** When the opening splash may end: fixed once per page load, so repeated checks agree. */
+let splashUntil: number | null = null;
+function splashDone(): Promise<void> {
+  if (splashUntil === null) {
+    const firstOpen = !sessionStorage.getItem("intro-seen");
+    sessionStorage.setItem("intro-seen", "1");
+    splashUntil = firstOpen ? Date.now() + SPLASH_MS : 0;
+  }
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, (splashUntil ?? 0) - Date.now())));
+}
+
+/** Things inside a page that rise into view one after another. */
+const REVEAL = "h1, .eyebrow, .panel, table";
+
 export function useSession(): Session {
   const session = useContext(SessionContext);
   if (!session) throw new Error("useSession needs <SignedIn>");
@@ -34,6 +51,7 @@ export function SignedIn({ children, bare = false }: { children: React.ReactNode
   const [reminders, setReminders] = useState<Reminders | null>(null);
   const [state, setState] = useState<"loading" | "out" | "in" | "error">("loading");
   const [error, setError] = useState("");
+  const [justSignedIn, setJustSignedIn] = useState(false);
 
   const refreshReminders = useCallback(() => {
     get<Reminders>("crm/reminders").then(setReminders, () => undefined);
@@ -41,13 +59,18 @@ export function SignedIn({ children, bare = false }: { children: React.ReactNode
 
   const enter = useCallback(
     async (who?: User) => {
-      setState("loading");
+      // After signing in the intro stays on screen (faded out) until the session is ready.
+      if (!who) setState("loading");
+      const splash = splashDone();
       try {
         setUser(who ?? (await get<User>("auth/me")));
         setColleagues(await get<Colleague[]>("auth/colleagues"));
+        await splash;
+        if (who) setJustSignedIn(true);
         setState("in");
         refreshReminders();
       } catch (e) {
+        await splash;
         if (e instanceof CrmError && e.status === 401) return setState("out");
         setError(e instanceof Error ? e.message : "Something went wrong.");
         setState("error");
@@ -66,12 +89,13 @@ export function SignedIn({ children, bare = false }: { children: React.ReactNode
     return () => clearInterval(timer);
   }, [state, refreshReminders]);
 
-  if (state === "loading") return <Loading />;
+  if (state === "loading") return <Splash />;
   if (state === "error") return <Problem message={error} onRetry={() => void enter()} />;
-  if (state === "out" || !user) return <SignInForm onDone={(u) => void enter(u)} />;
+  if (state === "out" || !user) return <SignInIntro onDone={(u) => void enter(u)} />;
 
   const signOut = async () => {
     await post("auth/logout").catch(() => undefined);
+    setJustSignedIn(false);
     setUser(null);
     setReminders(null);
     setState("out");
@@ -87,7 +111,13 @@ export function SignedIn({ children, bare = false }: { children: React.ReactNode
   };
   const open = (reminders?.overdue ?? 0) + (reminders?.due_soon ?? 0);
 
-  if (bare) return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
+  if (bare) {
+    return (
+      <SessionContext.Provider value={session}>
+        <Reveal strong={justSignedIn}>{children}</Reveal>
+      </SessionContext.Provider>
+    );
+  }
 
   return (
     <SessionContext.Provider value={session}>
@@ -119,58 +149,52 @@ export function SignedIn({ children, bare = false }: { children: React.ReactNode
           Sign out
         </button>
       </div>
-      {children}
+      <Reveal strong={justSignedIn}>{children}</Reveal>
     </SessionContext.Provider>
   );
 }
 
-function initials(name: string): string {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
+/**
+ * Lets the page's headings and panels rise into view one after another. Just after signing in
+ * it is slower and the sidebar and top bar slide in too. Panels that appear in the first two
+ * seconds (once their data has loaded) join in.
+ */
+function Reveal({ strong, children }: { strong: boolean; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    const start = performance.now();
+    const base = strong ? 350 : 0;
+    const step = strong ? 80 : 45;
+    let count = 0;
+    const show = (el: Element) => {
+      if (!(el instanceof HTMLElement) || el.dataset.revealed) return;
+      el.dataset.revealed = "1";
+      const late = performance.now() - start;
+      el.style.animationDelay = `${Math.max(0, base + Math.min(count++, 12) * step - late)}ms`;
+      el.classList.add("reveal-item");
+      el.addEventListener("animationend", () => el.classList.remove("reveal-item"), { once: true });
+    };
+    root.querySelectorAll(REVEAL).forEach(show);
+    const watcher = new MutationObserver(() => root.querySelectorAll(REVEAL).forEach(show));
+    watcher.observe(root, { childList: true, subtree: true });
+    const stop = setTimeout(() => watcher.disconnect(), 2000);
+
+    if (strong) {
+      document.body.classList.add("just-entered");
+      setTimeout(() => document.body.classList.remove("just-entered"), 1600);
+    }
+    return () => {
+      clearTimeout(stop);
+      watcher.disconnect();
+    };
+  }, [strong]);
+
+  return <div ref={box}>{children}</div>;
 }
 
-function SignInForm({ onDone }: { onDone: (user: User) => void }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      onDone(await post<User>("auth/login", { email, password }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed.");
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="panel relative mx-auto mt-6 max-w-md overflow-hidden p-8 sm:mt-12">
-      <span className="pointer-events-none absolute -top-24 left-1/2 h-48 w-72 -translate-x-1/2 rounded-full bg-brand-600/25 blur-3xl" aria-hidden="true" />
-      <div className="relative mb-6 text-center">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-accent-400 text-white shadow-[0_0_32px_-4px_rgb(108_92_246/0.8)]">
-          <Icon name="phone" className="h-5 w-5" />
-        </div>
-        <h2 className="mt-4 text-xl font-bold text-slate-950">Welcome back</h2>
-        <p className="mt-1 text-sm text-slate-500">Sign in to your sales console.</p>
-      </div>
-      <form onSubmit={submit} className="relative space-y-4">
-        <Field label="E-mail address">
-          <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className={input} />
-        </Field>
-        <Field label="Password">
-          <input
-            type="password" autoComplete="current-password" required value={password}
-            onChange={(e) => setPassword(e.target.value)} className={input}
-          />
-        </Field>
-        {error && <Problem message={error} />}
-        <button type="submit" disabled={busy} className={`${button} w-full py-2.5`}>
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
-    </div>
-  );
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "?";
 }

@@ -11,52 +11,54 @@ import { get, post } from "@/lib/crmClient";
 import type { Call, CallDetail, Lead, LeadDetail, Page, Playbook } from "@/types/crm";
 import { ACTIVE_CALL_STATUSES } from "@/types/crm";
 
+import { LogoMark } from "@/components/Logo";
+
 import s from "./workspace.module.css";
 
 const POLL_MS = 2000;
 
 const NAV = [
-  { label: "کال ورک اسپیس", href: "/live-calls" },
-  { label: "لیڈز", href: "/leads" },
-  { label: "کال کی تاریخ", href: "/call-history" },
-  { label: "ڈیش بورڈ", href: "/" },
-  { label: "سیٹنگز", href: "/settings" },
+  { label: "Call Workspace", href: "/live-calls" },
+  { label: "Leads", href: "/leads" },
+  { label: "Call History", href: "/call-history" },
+  { label: "Dashboard", href: "/" },
+  { label: "Settings", href: "/settings" },
 ];
 
 const STAGE: Record<string, string> = {
-  new: "نئی",
-  contacted: "رابطہ ہو گیا",
-  interested: "دلچسپی",
-  qualified: "کوالیفائیڈ",
-  follow_up: "فالو اپ",
-  converted: "سیل ہو گئی",
-  lost: "ختم",
+  new: "New",
+  contacted: "Contacted",
+  interested: "Interested",
+  qualified: "Qualified",
+  follow_up: "Follow-up",
+  converted: "Converted",
+  lost: "Lost",
 };
 
 const OBJECTION: Record<string, string> = {
-  too_expensive: "قیمت بہت زیادہ ہے",
-  needs_time: "ابھی وقت چاہیے",
-  not_interested: "دلچسپی نہیں",
-  uses_competitor: "پہلے سے کچھ اور ہے",
-  must_consult: "گھر والوں سے پوچھنا ہے",
-  no_trust: "بھروسہ نہیں",
-  wants_discount: "رعایت چاہیے",
+  too_expensive: "Too expensive",
+  needs_time: "Need time to think",
+  not_interested: "Not interested",
+  uses_competitor: "Already have one",
+  must_consult: "Must ask family first",
+  no_trust: "Don't trust it",
+  wants_discount: "Wants a discount",
 };
 
 const CALL_STATE: Record<string, string> = {
-  queued: "کال لگ رہی ہے",
-  dialing: "نمبر ملایا جا رہا ہے",
-  ringing: "گھنٹی بج رہی ہے",
-  in_progress: "بات ہو رہی ہے",
-  on_hold: "ہولڈ پر",
-  transferring: "منتقل ہو رہی ہے",
-  transferred: "منتقل ہو گئی",
-  completed: "مکمل",
-  busy: "مصروف",
-  rejected: "رد کر دی",
-  no_answer: "جواب نہیں ملا",
-  canceled: "منسوخ",
-  failed: "ناکام",
+  queued: "Starting call",
+  dialing: "Dialling",
+  ringing: "Ringing",
+  in_progress: "In call",
+  on_hold: "On hold",
+  transferring: "Transferring",
+  transferred: "Transferred",
+  completed: "Completed",
+  busy: "Busy",
+  rejected: "Rejected",
+  no_answer: "No answer",
+  canceled: "Cancelled",
+  failed: "Failed",
 };
 
 function money(amount: string | null, currency: string | null): string | null {
@@ -82,7 +84,7 @@ const isActive = (call: Call | null) => !!call && ACTIVE_CALL_STATUSES.includes(
 
 function leadLine(l: Lead): string {
   const budget = money(l.budget_amount, l.budget_currency);
-  return [l.customer.company, l.product_name, budget ? `بجٹ ${budget}` : null].filter(Boolean).join(" · ") || (l.customer.phone_number ?? "");
+  return [l.customer.company, l.product_name, budget ? `Budget ${budget}` : null].filter(Boolean).join(" · ") || (l.customer.phone_number ?? "");
 }
 
 export function CallWorkspace() {
@@ -173,7 +175,7 @@ export function CallWorkspace() {
 
   // --- starting and ending ---
   const [agreed, setAgreed] = useState(false);
-  const [source, setSource] = useState("گاہک نے خود کال کرنے کو کہا");
+  const [source, setSource] = useState("The customer asked us to call");
   const [purpose, setPurpose] = useState("");
   const start = useAction();
   const hang = useAction();
@@ -208,10 +210,10 @@ export function CallWorkspace() {
   );
 
   return (
-    <div className={s.root} dir="rtl" lang="ur">
+    <div className={s.root}>
       {/* Sidebar */}
       <aside className={s.sidebar}>
-        <div className={s.logo}>📞 SalesAgent</div>
+        <div className={s.logo}><LogoMark size={30} /> <span>Sales<b>Agent</b></span></div>
         {NAV.map((n) => (
           <Link key={n.href} href={n.href} className={`${s.navItem} ${n.href === "/live-calls" ? s.navActive : ""}`}>
             {n.label}
@@ -222,14 +224,14 @@ export function CallWorkspace() {
       {/* Main */}
       <div className={s.main}>
         <div className={s.topbar}>
-          <h2>کالنگ سیلز ایجنٹ</h2>
+          <h2>Calling Sales Agent — Workspace</h2>
           <div className={s.user}>
             <div className={s.status}>
-              <span className={`${s.dot} ${online ? "" : s.dotOff}`} /> {online ? "آن لائن" : "آف لائن"}
+              <span className={`${s.dot} ${online ? "" : s.dotOff}`} /> {online ? "Online" : "Offline"}
             </div>
             <span dir="auto">{user.full_name}</span>
             <button type="button" className={s.link} onClick={() => void signOut()}>
-              سائن آؤٹ
+              Sign out
             </button>
           </div>
         </div>
@@ -237,11 +239,11 @@ export function CallWorkspace() {
         <div className={s.content}>
           {/* Leads */}
           <div className={s.leads}>
-            <div className={s.sectionTitle}>کال کرنے والی لیڈز · {sorted.length}</div>
-            <input className={s.search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="نام، کمپنی یا پروڈکٹ تلاش کریں" />
-            {leads.loading && !leads.data && <div className={s.empty}>لوڈ ہو رہا ہے…</div>}
+            <div className={s.sectionTitle}>Leads to Call · {sorted.length}</div>
+            <input className={s.search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, company or product" />
+            {leads.loading && !leads.data && <div className={s.empty}>Loading…</div>}
             {leads.error && <div className={s.empty} dir="auto">{leads.error}</div>}
-            {leads.data && !sorted.length && <div className={s.empty}>ابھی کوئی لیڈ نہیں۔</div>}
+            {leads.data && !sorted.length && <div className={s.empty}>No leads yet.</div>}
             {shown.map((l) => (
               <button
                 key={l.id}
@@ -280,12 +282,12 @@ export function CallWorkspace() {
                         className={`${s.btn} ${s.btnGreen}`}
                         disabled={live || !agreed || source.trim().length < 3 || start.busy || !lead.customer.phone_number}
                         onClick={() => void startCall()}
-                        title={!agreed ? "پہلے نیچے تصدیق کریں کہ گاہک نے کال کی اجازت دی ہے" : undefined}
+                        title={!agreed ? "First confirm below that the customer agreed to this call" : undefined}
                       >
-                        {start.busy ? "کال لگ رہی ہے…" : "کال شروع کریں"}
+                        {start.busy ? "Calling…" : "Start Call"}
                       </button>
                       <button type="button" className={`${s.btn} ${s.btnRed}`} disabled={!live || hang.busy} onClick={() => void endCall()}>
-                        ختم کریں
+                        End Call
                       </button>
                     </div>
                   </div>
@@ -294,16 +296,16 @@ export function CallWorkspace() {
                 {!live && (
                   <div className={s.consent}>
                     <label>
-                      <span>کال کی وجہ (ایجنٹ یہ بتا سکتا ہے)</span>
+                      <span>Reason for the call (the agent may say this)</span>
                       <input type="text" dir="auto" value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={500} />
                     </label>
                     <label>
-                      <span>گاہک نے اجازت کیسے دی</span>
+                      <span>How the customer agreed to be called</span>
                       <input type="text" dir="auto" value={source} onChange={(e) => setSource(e.target.value)} maxLength={300} />
                     </label>
                     <label className={s.check}>
                       <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-                      گاہک نے یہ کال وصول کرنے کی اجازت دی ہے
+                      The customer agreed to receive this call
                     </label>
                     {start.error && <div className={s.error} dir="auto">{start.error}</div>}
                   </div>
@@ -311,11 +313,11 @@ export function CallWorkspace() {
                 {hang.error && <div className={s.error} dir="auto">{hang.error}</div>}
 
                 <div className={s.transcript}>
-                  {!call && <div className={s.empty}>اس لیڈ سے ابھی کوئی کال نہیں ہوئی۔ کال شروع کریں، بات چیت یہاں نظر آئے گی۔</div>}
-                  {call && !lines && <div className={s.empty}>{live ? "گاہک کے جواب کا انتظار…" : "اس کال میں کوئی بات نہیں ہوئی۔"}</div>}
+                  {!call && <div className={s.empty}>No call with this lead yet. Start a call and the live transcript appears here.</div>}
+                  {call && !lines && <div className={s.empty}>{live ? "Waiting for the customer to answer…" : "Nothing was said in this call."}</div>}
                   {call?.transcript.map((line, i) => (
                     <div key={i} className={`${s.msg} ${line.role === "agent" ? s.agent : s.customer}`}>
-                      <span className={s.who}>{line.role === "agent" ? "ایجنٹ" : "گاہک"}</span>
+                      <span className={s.who}>{line.role === "agent" ? "Agent" : "Customer"}</span>
                       <span className={s.text} dir="auto">
                         {line.text}
                         <span className={s.time}>{new Date(line.at).toLocaleTimeString("en", { timeStyle: "short" })}</span>
@@ -326,26 +328,26 @@ export function CallWorkspace() {
                 </div>
               </>
             ) : (
-              <div className={s.empty}>کوئی لیڈ منتخب کریں۔</div>
+              <div className={s.empty}>Choose a lead.</div>
             )}
           </div>
 
           {/* Right panel */}
           <div className={s.right}>
             <div className={s.card}>
-              <h4>لیڈ کی معلومات</h4>
-              <div className={s.kv}><span>کمپنی</span><span dir="auto">{lead?.customer.company ?? "معلوم نہیں"}</span></div>
-              <div className={s.kv}><span>پروڈکٹ</span><span dir="auto">{lead?.product_name ?? "ابھی نہیں چنی"}</span></div>
-              <div className={s.kv}><span>بجٹ</span><span dir="auto">{(lead && money(lead.budget_amount, lead.budget_currency)) ?? "معلوم نہیں"}</span></div>
+              <h4>LEAD INFO</h4>
+              <div className={s.kv}><span>Company</span><span dir="auto">{lead?.customer.company ?? "Not known"}</span></div>
+              <div className={s.kv}><span>Product</span><span dir="auto">{lead?.product_name ?? "Not chosen yet"}</span></div>
+              <div className={s.kv}><span>Budget</span><span dir="auto">{(lead && money(lead.budget_amount, lead.budget_currency)) ?? "Not known"}</span></div>
               <div className={s.kv}>
-                <span>مرحلہ</span>
+                <span>Stage</span>
                 <span style={{ color: "var(--green)" }}>{lead ? (STAGE[lead.status] ?? lead.status) : "—"}</span>
               </div>
             </div>
 
             <div className={s.card}>
-              <h4>لیڈ اسکور</h4>
-              <div className={s.kv}><span>گاہک کی باتوں سے</span><span>{score}%</span></div>
+              <h4>LEAD SCORE</h4>
+              <div className={s.kv}><span>From what the customer said</span><span>{score}%</span></div>
               <div className={s.signalBar}>
                 <div
                   className={s.signalFill}
@@ -356,10 +358,10 @@ export function CallWorkspace() {
             </div>
 
             <div className={s.card}>
-              <h4>اعتراضات کے جوابات</h4>
+              <h4>OBJECTION BATTLECARDS</h4>
               {replies.map((o) => (
                 <div key={o.objection} className={`${s.battlecard} ${heard.has(o.objection) ? s.battleHeard : ""}`}>
-                  <span className={s.battleLabel}>&ldquo;{OBJECTION[o.objection] ?? o.objection}&rdquo; ←</span>
+                  <span className={s.battleLabel}>&ldquo;{OBJECTION[o.objection] ?? o.objection}&rdquo; →</span>
                   <span className={s.battleReply} dir="auto">{o.reply}</span>
                   {heard.get(o.objection) && <span className={s.battleQuote}>Customer: &ldquo;{heard.get(o.objection)}&rdquo;</span>}
                 </div>
@@ -367,7 +369,7 @@ export function CallWorkspace() {
             </div>
 
             <div className={s.card}>
-              <h4>اگلا اقدام</h4>
+              <h4>NEXT STEP</h4>
               <div className={s.nextStep} dir="auto">{playbook.data?.next_step ?? "…"}</div>
             </div>
           </div>

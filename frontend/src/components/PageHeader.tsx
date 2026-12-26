@@ -1,3 +1,10 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+
+import { NAV_ITEMS } from "@/lib/navigation";
+
+/** The page title with a small mono label above it (the section it belongs to). */
 export function PageHeader({
   title,
   description,
@@ -7,13 +14,20 @@ export function PageHeader({
   description?: string;
   actions?: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const section = NAV_ITEMS.find((item) => (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)));
+
   return (
-    <div className="mb-7 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <h1 className="bg-gradient-to-r from-slate-950 via-slate-900 to-brand-300 bg-clip-text text-3xl font-bold tracking-tight text-transparent">
-          {title}
-        </h1>
-        {description && <p className="mt-1.5 text-sm text-slate-500">{description}</p>}
+        {section && (
+          <span className="eyebrow mb-3">
+            <span className="h-1.5 w-1.5 rounded-full bg-brand-500" aria-hidden="true" />
+            {section.group}
+          </span>
+        )}
+        <h1 className="font-display text-4xl font-bold tracking-tight text-slate-950">{title}</h1>
+        {description && <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-slate-600">{description}</p>}
       </div>
       {actions && <div className="flex gap-2">{actions}</div>}
     </div>

@@ -1,88 +1,57 @@
 @import "tailwindcss";
 
 /*
- * Dark theme. The whole app is styled with Tailwind's slate and status colours, so the theme
- * redefines those scales for a dark background instead of rewriting every page:
- *   - slate is reversed: 50-200 are dark surfaces and lines, 500-950 are ever lighter text.
- *   - status colours (red, amber, emerald, ...): 50-200 are dark tints for badges and boxes,
- *     700-900 are light shades for the text on them. 500/600 stay vivid for buttons and dots.
- *   - "surface" is the colour of cards and panels; "white" stays white (text on buttons).
+ * Light "mint" theme: a pale green canvas, white glass panels, deep green text and a
+ * green-to-teal brand. The app is styled with Tailwind's slate and status colours, so
+ * slate is retuned here to a green-tinted neutral; the status colours keep Tailwind's own.
+ *   - "canvas" is the page background, "surface" the colour of cards and panels.
+ *   - Headings use the display font (Sora), labels the mono font.
  */
 @theme {
-  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+  --font-sans: var(--font-inter), "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, Arial, sans-serif;
+  --font-display: var(--font-sora), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --color-canvas: #070b16;
-  --color-surface: #0e1528;
-  --color-surface-raised: #131c33;
+  --color-canvas: #f5fbf8;
+  --color-surface: #ffffff;
+  --color-surface-raised: #fbfefc;
 
-  --color-slate-50: #0b1222;
-  --color-slate-100: #151f37;
-  --color-slate-200: #1e2a45;
-  --color-slate-300: #2a3858;
-  --color-slate-400: #5f6f91;
-  --color-slate-500: #8794b2;
-  --color-slate-600: #a0acc6;
-  --color-slate-700: #bcc6da;
-  --color-slate-800: #d6dded;
-  --color-slate-900: #edf1fa;
-  --color-slate-950: #ffffff;
+  --color-slate-50: #f3f8f5;
+  --color-slate-100: #e9f2ed;
+  --color-slate-200: #dbe8e1;
+  --color-slate-300: #c3d7cd;
+  --color-slate-400: #8aa69a;
+  --color-slate-500: #5d7a6e;
+  --color-slate-600: #45625a;
+  --color-slate-700: #2f4a42;
+  --color-slate-800: #1a352d;
+  --color-slate-900: #0c2720;
+  --color-slate-950: #06201a;
 
-  --color-brand-50: #1a1840;
-  --color-brand-100: #252158;
-  --color-brand-300: #b4aaff;
-  --color-brand-400: #9a8cff;
-  --color-brand-500: #8273ff;
-  --color-brand-600: #6c5cf6;
-  --color-brand-700: #b4aaff;
-  --color-accent-400: #22d3ee;
+  --color-brand-50: #e9faf3;
+  --color-brand-100: #cdf3e3;
+  --color-brand-200: #9fe6c9;
+  --color-brand-300: #5fd3a8;
+  --color-brand-400: #2fbf8c;
+  --color-brand-500: #13ab7b;
+  --color-brand-600: #0c956c;
+  --color-brand-700: #0a7657;
+  --color-brand-800: #0a5c45;
+  --color-brand-900: #083f30;
+  --color-accent-400: #13a6b8;
 
-  --color-red-50: #2a1219;
-  --color-red-100: #3a1822;
-  --color-red-200: #5a2433;
-  --color-red-700: #fca5a5;
-  --color-red-800: #fecaca;
-  --color-red-900: #fee2e2;
-
-  --color-rose-50: #2a1222;
-  --color-rose-100: #3a1830;
-  --color-rose-200: #5a2443;
-  --color-rose-700: #fda4af;
-  --color-rose-800: #fecdd3;
-
-  --color-amber-50: #2a2110;
-  --color-amber-100: #3a2d13;
-  --color-amber-200: #5a4517;
-  --color-amber-700: #fcd34d;
-  --color-amber-800: #fde68a;
-  --color-amber-900: #fef3c7;
-
-  --color-emerald-50: #0e2a22;
-  --color-emerald-100: #11372d;
-  --color-emerald-200: #175a46;
-  --color-emerald-700: #6ee7b7;
-  --color-emerald-800: #a7f3d0;
-  --color-emerald-900: #d1fae5;
-
-  --color-sky-50: #0e2233;
-  --color-sky-100: #112f47;
-  --color-sky-200: #174f70;
-  --color-sky-700: #7dd3fc;
-  --color-sky-800: #bae6fd;
-  --color-sky-900: #e0f2fe;
-
-  --color-indigo-50: #171a3d;
-  --color-indigo-100: #1f2452;
-  --color-indigo-200: #2f3878;
-  --color-indigo-700: #a5b4fc;
-  --color-indigo-800: #c7d2fe;
-  --color-indigo-900: #e0e7ff;
-
-  --color-violet-50: #1f1638;
-  --color-violet-100: #291c4d;
-  --color-violet-200: #3d2a6b;
-  --color-violet-700: #c4b5fd;
-  --color-violet-800: #ddd6fe;
+  /* Pages written before the theme used indigo as the brand colour: it is the brand green now. */
+  --color-indigo-50: #e9faf3;
+  --color-indigo-100: #cdf3e3;
+  --color-indigo-200: #9fe6c9;
+  --color-indigo-300: #5fd3a8;
+  --color-indigo-400: #2fbf8c;
+  --color-indigo-500: #13ab7b;
+  --color-indigo-600: #0c956c;
+  --color-indigo-700: #0a7657;
+  --color-indigo-800: #0a5c45;
+  --color-indigo-900: #083f30;
+  --color-gold-400: #e2a62a;
 }
 
 html,
@@ -91,27 +60,29 @@ body {
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
   @apply bg-canvas font-sans text-slate-900 antialiased;
   background-image:
-    radial-gradient(60rem 40rem at 85% -10%, rgb(108 92 246 / 0.14), transparent 60%),
-    radial-gradient(50rem 30rem at -10% 110%, rgb(34 211 238 / 0.08), transparent 60%);
+    radial-gradient(48rem 32rem at -8% -12%, rgb(250 226 160 / 0.45), transparent 60%),
+    radial-gradient(56rem 36rem at 108% 4%, rgb(140 226 200 / 0.45), transparent 62%),
+    radial-gradient(48rem 30rem at 60% 115%, rgb(170 220 240 / 0.35), transparent 60%),
+    radial-gradient(rgb(6 32 26 / 0.06) 1px, transparent 1px);
+  background-size: auto, auto, auto, 22px 22px;
   background-attachment: fixed;
 }
 
-::selection {
-  background: rgb(108 92 246 / 0.45);
-  color: #fff;
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.015em;
 }
 
-/* Form controls follow the theme, including the ones pages style themselves. */
-input,
-select,
-textarea {
-  color-scheme: dark;
+::selection {
+  background: rgb(19 171 123 / 0.25);
 }
 
 input::placeholder,
@@ -136,13 +107,170 @@ dialog {
 }
 
 dialog::backdrop {
-  background: rgb(0 0 0 / 0.6);
+  background: rgb(6 32 26 / 0.35);
   backdrop-filter: blur(4px);
 }
 
 @layer components {
   /* Glass panel: cards, tiles and bars. */
   .panel {
-    @apply rounded-2xl border border-slate-200 bg-surface/80 shadow-[0_1px_0_0_rgb(255_255_255/0.03)_inset,0_10px_30px_-12px_rgb(0_0_0/0.6)] backdrop-blur-sm;
+    @apply rounded-2xl border border-slate-200/80 bg-white/75 shadow-[0_1px_2px_rgb(6_32_26/0.04),0_12px_32px_-16px_rgb(6_60_45/0.18)] backdrop-blur-md;
   }
+
+  /* Small mono label in a pill, e.g. "LIVE SIGNAL". */
+  .eyebrow {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50/80 px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.18em] text-brand-700;
+  }
+
+  /* Green-to-gold text, as in a highlighted headline word. */
+  .text-glow {
+    @apply bg-gradient-to-r from-brand-600 via-gold-400 to-brand-500 bg-clip-text text-transparent;
+  }
+}
+
+/* ---------- Intro, sign-in and reveal animations ---------- */
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(28px); filter: blur(12px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes card-rise {
+  from { opacity: 0; transform: translateY(90px) scale(0.96); filter: blur(14px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes intro-leave {
+  to { opacity: 0; transform: translateY(-48px) scale(1.02); filter: blur(10px); }
+}
+@keyframes hue-flow {
+  to { background-position: 200% 50%; }
+}
+@keyframes scan {
+  0% { transform: translateY(-100%); opacity: 0; }
+  15%, 80% { opacity: 1; }
+  100% { transform: translateY(560%); opacity: 0; }
+}
+@keyframes drift {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  50% { transform: translate(-22px, 14px) rotate(1.5deg); }
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@keyframes appear {
+  from { opacity: 0; }
+}
+@keyframes draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes glow-shift {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(2%, -2%) scale(1.06); }
+}
+@keyframes splash-ring {
+  from { transform: scale(0.9); opacity: 0.8; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+@keyframes slide-in-left {
+  from { transform: translateX(-100%); opacity: 0; }
+}
+@keyframes drop-in {
+  from { transform: translateY(-100%); opacity: 0; }
+}
+
+.intro-item {
+  animation: rise-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+.intro-card {
+  animation: card-rise 1.1s cubic-bezier(0.16, 0.84, 0.3, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+.intro-leaving {
+  animation: intro-leave 0.7s cubic-bezier(0.6, 0, 0.4, 1) forwards;
+}
+.intro-glow {
+  background:
+    radial-gradient(40rem 30rem at 8% 10%, rgb(250 226 160 / 0.6), transparent 60%),
+    radial-gradient(46rem 34rem at 92% 30%, rgb(140 226 200 / 0.55), transparent 62%),
+    radial-gradient(40rem 26rem at 50% 110%, rgb(170 220 240 / 0.45), transparent 60%);
+  animation: glow-shift 14s ease-in-out infinite;
+}
+.intro-scan {
+  background: linear-gradient(to bottom, transparent, rgb(19 171 123 / 0.12), transparent);
+  animation: scan 3.2s ease-in-out 1.6s infinite;
+}
+.text-flow {
+  background-image: linear-gradient(90deg, #13a6b8, #13ab7b, #e2a62a, #13ab7b, #13a6b8);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: rise-in 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both, hue-flow 6s linear infinite;
+  animation-delay: var(--d, 0ms), 0s;
+}
+.network-drift {
+  transform-origin: 60% 50%;
+  animation: drift 18s ease-in-out infinite;
+}
+.network-line {
+  stroke-width: 1;
+  stroke-opacity: 0.55;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 1.4s ease-out forwards;
+}
+.network-dot {
+  animation: twinkle 3.6s ease-in-out infinite, appear 0.8s ease-out both;
+}
+.splash {
+  animation: fade-in 0.3s ease-out 0.15s both;
+}
+.splash-ring {
+  animation: splash-ring 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
+}
+
+@keyframes corner-pop {
+  from { opacity: 0; transform: translateY(-10px) scale(0.92); filter: blur(10px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes media-in {
+  from { opacity: 0; transform: scale(1.08); filter: blur(10px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+/* The sign-in card opening out of the top-right corner. */
+.corner-pop {
+  transform-origin: top right;
+  animation: corner-pop 0.45s cubic-bezier(0.16, 0.84, 0.3, 1) both;
+}
+/* The hero video coming into focus. */
+.hero-media {
+  animation: media-in 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* Page content rising into view; SignedIn sets the delays. */
+.reveal-item {
+  animation: rise-in 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* Just after signing in, the sidebar and top bar slide into place. */
+body.just-entered [data-shell="sidebar"] {
+  animation: slide-in-left 0.8s cubic-bezier(0.16, 0.84, 0.3, 1) both;
+}
+body.just-entered [data-shell="topbar"] {
+  animation: drop-in 0.7s cubic-bezier(0.16, 0.84, 0.3, 1) 0.1s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-item, .intro-card, .intro-leaving, .intro-glow, .intro-scan, .text-flow, .network-drift,
+  .network-line, .network-dot, .splash, .splash-ring, .reveal-item, .corner-pop, .hero-media,
+  body.just-entered [data-shell="sidebar"], body.just-entered [data-shell="topbar"] {
+    animation: none !important;
+  }
+  .network-line { stroke-dashoffset: 0; }
 }

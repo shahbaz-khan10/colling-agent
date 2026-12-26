@@ -25,7 +25,7 @@ export const money = (amounts: Money[]) =>
 
 /** One figure. With `metric` also the change since the period before; `upIsGood` decides its colour. */
 const TILE_TONES = {
-  brand: "bg-brand-600/15 text-brand-300 ring-brand-500/25",
+  brand: "bg-brand-50 text-brand-700 ring-brand-200",
   sky: "bg-sky-50 text-sky-700 ring-sky-200",
   emerald: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   amber: "bg-amber-50 text-amber-700 ring-amber-200",
@@ -42,9 +42,9 @@ export function Tile({ label, value, note, metric, upIsGood = true, format = cou
   const change = metric?.change_percent ?? null;
   const tone = !change ? "text-slate-700" : change > 0 === upIsGood ? "text-emerald-700" : "text-red-700";
   return (
-    <div className="panel group relative overflow-hidden p-4 transition hover:border-brand-500/40">
+    <div className="panel group relative overflow-hidden p-4 transition hover:border-brand-300">
       <span
-        className="pointer-events-none absolute -right-10 -top-10 h-24 w-24 rounded-full bg-brand-600/10 blur-2xl transition group-hover:bg-brand-600/20"
+        className="pointer-events-none absolute -right-10 -top-10 h-24 w-24 rounded-full bg-brand-300/20 blur-2xl transition group-hover:bg-brand-300/35"
         aria-hidden="true"
       />
       <dt className="flex items-start justify-between gap-2 text-xs font-medium uppercase tracking-wider text-slate-500">
@@ -55,7 +55,7 @@ export function Tile({ label, value, note, metric, upIsGood = true, format = cou
           </span>
         )}
       </dt>
-      <dd className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{value ?? (metric ? format(metric.value) : "")}</dd>
+      <dd className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-950">{value ?? (metric ? format(metric.value) : "")}</dd>
       {metric && (
         <dd className="mt-1 text-xs text-slate-500">
           {metric.previous === null ? (

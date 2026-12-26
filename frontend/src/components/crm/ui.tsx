@@ -7,11 +7,11 @@ import { Icon } from "@/components/Icon";
 import type { CustomerRef } from "@/types/crm";
 
 export const input =
-  "w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30";
+  "w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 transition-colors placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30";
 export const button =
-  "inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-brand-600 to-brand-500 px-3.5 py-2 text-sm font-semibold text-white shadow-[0_6px_20px_-6px_rgb(108_92_246/0.7)] transition hover:brightness-110 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-brand-500 to-accent-400 px-4 py-2 text-sm font-semibold text-white shadow-[0_6px_20px_-6px_rgb(19_171_123/0.7)] transition hover:brightness-110 disabled:opacity-50";
 export const plainButton =
-  "inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-100/60 px-3.5 py-2 text-sm font-medium text-slate-800 transition hover:border-slate-400 hover:bg-slate-100 disabled:opacity-50";
+  "inline-flex items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:border-brand-300 hover:text-brand-800 disabled:opacity-50";
 
 export const words = (value: string) => {
   const text = value.replaceAll("_", " ");
@@ -140,7 +140,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
         e.preventDefault();
         onClose();
       }}
-      className="m-auto max-h-[90vh] w-[min(36rem,calc(100vw-2rem))] overflow-y-auto rounded-lg p-0 shadow-xl backdrop:bg-black/60"
+      className="m-auto max-h-[90vh] w-[min(36rem,calc(100vw-2rem))] overflow-y-auto rounded-lg p-0 shadow-xl backdrop:bg-slate-950/30"
     >
       <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
         <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
