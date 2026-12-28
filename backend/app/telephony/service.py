@@ -50,6 +50,14 @@ from app.telephony.providers.base import (
     TransferFailed,
 )
 from app.telephony.schemas import OutboundCallRequest
+from app.telephony.opening import (
+    CallerProfile,
+    CallOpening,
+    OpeningTexts,
+    load_profile,
+    note_wrong_person,
+    profile_context,
+)
 from app.telephony.session import CallBrain, CallSession, ControlReplies, PhraseSpeaker
 from app.telephony.store import CallStore, DuplicateCallError
 from app.tts.service import TTSService
@@ -105,6 +113,8 @@ class ActiveCall:
     voice: str | None = None
     record: bool = False
     campaign: dict[str, Any] | None = None  # purpose, audience and sales strategy of its campaign
+    profile: CallerProfile | None = None  # what the CRM knows about the customer (outbound)
+    opening: CallOpening | None = None  # the fixed start of an outbound call
     status: CallStatus = CallStatus.QUEUED
     conversation_id: uuid.UUID | None = None
     answered_at: float | None = None
@@ -196,13 +206,18 @@ class CallService:
         speaker = TTSSpeaker(self._engine().tts, voice=voice, speed=None, available=True)
         return PhraseSpeaker(speaker, self._phrases.setdefault(key, OrderedDict()), self._fixed)
 
+    def _filler_texts(self) -> list[str]:
+        more = [t.strip() for t in self.settings.telephony_filler_more.split("|") if t.strip()]
+        return list(dict.fromkeys([self.settings.telephony_filler_text, *more]))
+
     async def _warm_phrases(self) -> None:
         """Generate the sentences that never change, so calls do not wait for them."""
         if not (await self._engine().tts.status()).ready:
             return
         s, replies = self.settings, ControlReplies()
         phrases = [self.greeting(CallDirection.OUTBOUND), self.greeting(CallDirection.INBOUND)]
-        phrases += [s.telephony_filler_text, replies.connecting, replies.nobody, replies.unavailable, replies.opted_out]
+        phrases += [*self._filler_texts(), s.telephony_silence_goodbye, s.telephony_unclear_again_text]
+        phrases += [replies.connecting, replies.nobody, replies.unavailable, replies.opted_out]
         phrases += [_TRANSFER_FAILED_LINE, _RESUMED_LINE, s.conv_reprompt_text, s.conv_error_text, s.conv_ai_error_text]
         if s.telephony_business_hours:
             phrases.append(self._text(s.telephony_closed_message))
@@ -308,6 +323,12 @@ class CallService:
             call = ActiveCall(
                 row.id, CallDirection.OUTBOUND, number, purpose=purpose, voice=req.voice, record=record, campaign=campaign
             )
+            if req.lead_id is not None:
+                # A call to a lead (from the CRM or a campaign): the personal opening, and what we know of them.
+                # A number dialled by hand keeps the general greeting.
+                call.profile = await asyncio.to_thread(load_profile, lead_id=req.lead_id)
+                if call.profile.lead_id is not None:
+                    call.opening = CallOpening(call.profile, OpeningTexts.from_settings(s), purpose=purpose, recorded=record)
             self.calls[call.id] = call
         logger.info("Outbound call created", extra={"call_id": str(call.id)})
         self._warm_model()
@@ -318,7 +339,7 @@ class CallService:
         s = self.settings
         try:
             # The greeting must be ready before anyone picks up.
-            greeting = self.greeting(call.direction, recorded=call.record)
+            greeting = call.opening.first_line() if call.opening else self.greeting(call.direction, recorded=call.record)
             await asyncio.wait_for(self._speaker(call.voice).prepare(greeting), timeout=_PREPARE_TIMEOUT_S)
             async with call.lock:
                 if call.ended:
@@ -421,7 +442,8 @@ class CallService:
         call.conversation_id = conversation.id
         await self._set(call, CallStatus.IN_PROGRESS, answered_at=datetime.now(UTC), conversation_id=conversation.id)
         call.timer = self._spawn(self._limit_duration(call))
-        self._talk(call, opening or self.greeting(call.direction, recorded=call.record), end_after=end_after, first=True)
+        first_line = call.opening.first_line() if call.opening else self.greeting(call.direction, recorded=call.record)
+        self._talk(call, opening or first_line, end_after=end_after, first=True)
 
     async def _limit_duration(self, call: ActiveCall) -> None:
         await asyncio.sleep(self.settings.telephony_max_call_minutes * 60)
@@ -452,6 +474,8 @@ class CallService:
                 on_transfer_unavailable=lambda: self._note_handoff_request(
                     call, "The customer asked for a person, but no colleague's phone was reachable"
                 ),
+                opening=call.opening,
+                on_wrong_person=lambda: self._wrong_person(call),
             )
             speaker = self._speaker(call.voice)
             voice = VoiceSession(
@@ -460,6 +484,9 @@ class CallService:
                     stream_speech=True,
                     stream_reply=True,
                     reply_gather_ms=self.settings.telephony_reply_gather_ms,
+                    silence_timeout_s=self.settings.telephony_silence_timeout_s,
+                    silence_goodbye_text=self.settings.telephony_silence_goodbye,
+                    unclear_again_text=self.settings.telephony_unclear_again_text,
                     endpoint=replace(
                         engine.realtime.engine_config.endpoint,
                         end_silence_ms=self.settings.telephony_end_silence_ms,
@@ -476,9 +503,11 @@ class CallService:
                 session_id=call.id,
             )
             filler_ms = self.settings.telephony_filler_after_ms
+            fillers = [speaker.cached(t) for t in self._filler_texts()] if filler_ms else []
             session = CallSession(
                 voice, stream, brain=brain,
-                filler=speaker.cached(self.settings.telephony_filler_text) if filler_ms else None,
+                filler=next((f for f in fillers if f is not None), None),
+                fillers=[f for f in fillers if f is not None],
                 filler_after_s=filler_ms / 1000,
             )
         except Exception as exc:  # noqa: BLE001
@@ -507,7 +536,7 @@ class CallService:
                 logger.warning("The hand-off could not be started: %s", exc.message)
                 await self.on_event(TransferFailed(call.id, exc.message))
             return
-        if reason in ("opted_out", "customer_silent"):
+        if reason in ("opted_out", "customer_silent", "wrong_person", "goodbye"):
             call.result = reason
         elif reason == "audio_disconnected":
             # Normally the customer hung up, and the provider says so in a moment.
@@ -534,6 +563,7 @@ class CallService:
             "- You called the customer." if call.direction is CallDirection.OUTBOUND else "- The customer called us.",
             "- They have already been greeted and told that you are an AI. Do not greet them again.",
         ]
+        lines += profile_context(getattr(call, "profile", None), getattr(call, "opening", None))
         if call.purpose:
             lines.append(f"- Reason for the call: {call.purpose.rstrip('. ')}. If they ask why you are calling, say this plainly.")
         elif call.direction is CallDirection.OUTBOUND:
@@ -548,6 +578,11 @@ class CallService:
         if call.handoff is HandoffStatus.FAILED:
             lines.append("- No colleague could answer just now. Do not offer it again.")
         return "\n".join(lines)
+
+    async def _wrong_person(self, call: ActiveCall) -> None:
+        call.result = "wrong_person"
+        if call.profile is not None and call.profile.lead_id is not None:
+            await asyncio.to_thread(note_wrong_person, call.profile.lead_id)
 
     async def _opt_out(self, call: ActiveCall) -> None:
         await self.store.block(call.number, source="customer_request", reason="Asked during a call", call_id=call.id)

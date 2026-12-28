@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     # Who the AI says it is. Left empty, the defaults below are used.
     ai_assistant_name: str = Field(default="John", max_length=60)
     ai_company_name: str = Field(default="SK Company", max_length=100)
+    # Said in the opening of a sales call: "We're a {this}." e.g. "car dealership in Lahore". Empty: not said.
+    ai_business_description: str = Field(default="", max_length=120)
     ai_english_variant: Literal["american", "british"] = "american"
 
     # --- Speech-to-text (Phase 3) ----------------------------------------------
@@ -297,14 +299,27 @@ class Settings(BaseSettings):
         max_length=300,
     )
     # Said when an answer takes longer than this, so the line is not dead (0 = never).
-    # 0 = no filler: a fast reply is better than "One moment, please". Set e.g. 2000 to play it after 2 s.
-    telephony_filler_after_ms: int = Field(default=0, ge=0, le=20_000)
+    # Only a slow answer gets one, and never two turns in a row. 0 = never.
+    telephony_filler_after_ms: int = Field(default=2500, ge=0, le=20_000)
     # Phone calls answer sooner after the customer stops (a pause that turns out to be mid-sentence
     # is merged with what follows), and the customer can cut in with a short, quieter phrase.
     telephony_end_silence_ms: int = Field(default=500, ge=200, le=5000)
     telephony_barge_in_threshold: float = Field(default=0.5, gt=0, lt=1)
     telephony_barge_in_min_ms: int = Field(default=200, ge=100, le=2000)
     telephony_filler_text: str = Field(default="One moment, please.", max_length=100)
+    # More fillers, separated by "|", taken in turn so the same words are not heard every time.
+    telephony_filler_more: str = Field(default="Sure, let me check that.|Let me see.", max_length=300)
+    # A silent customer on the phone: asked once after this long, then the call ends politely.
+    telephony_silence_timeout_s: float = Field(default=6.0, ge=2, le=120)
+    telephony_silence_goodbye: str = Field(
+        default="It seems now isn't a good time, so I'll let you go. You're welcome to call us back whenever it suits you. Goodbye.",
+        max_length=300,
+    )
+    # Said when the customer still could not be understood after being asked to repeat once.
+    telephony_unclear_again_text: str = Field(
+        default="I'm sorry, the line isn't very clear. If it's easier, just say call me back, and a colleague will call you.",
+        max_length=300,
+    )
     telephony_recording_enabled: bool = False
     telephony_recording_retention_days: int = Field(default=30, ge=1, le=3650)
 

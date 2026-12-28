@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from app.auth.schemas import Email, Name
+from app.sales.review import CallReview
 from app.models import (
     ActivityKind,
     CallDirection,
@@ -184,6 +185,7 @@ class TranscriptLine(BaseModel):
 
 class CallDetail(CallRead):
     transcript: list[TranscriptLine]
+    review: CallReview | None = None  # how the AI did, and what was learned
 
 
 # --- follow-ups --------------------------------------------------------------------------------------

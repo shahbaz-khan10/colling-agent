@@ -32,6 +32,7 @@ class BrainReply:
     text: str
     model: str | None = None
     latency_ms: float | None = None
+    end_call: bool = False  # the reply says goodbye: end the call once it was heard
 
 
 @dataclass(frozen=True)

@@ -87,7 +87,19 @@ export interface Call {
   handoff_reason: string | null;
 }
 
+export interface CallReview {
+  score: number;
+  checks: Record<string, boolean>;
+  weak_replies: { text: string; reasons: string[] }[];
+  need: string[];
+  budget: string | null;
+  objections: string[];
+  outcome: string | null;
+  next_step: string | null;
+}
+
 export interface CallDetail extends Call {
+  review?: CallReview | null;
   transcript: { role: "customer" | "agent"; text: string; at: string }[];
 }
 

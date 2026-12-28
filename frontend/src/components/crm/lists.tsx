@@ -11,7 +11,7 @@ import {
   CustomerLink, Dialog, Empty, Loading, PAGE_SIZE, Pager, Pill, Problem, duration, input, when, words,
 } from "@/components/crm/ui";
 import { get, put } from "@/lib/crmClient";
-import type { Activity, Call, CallDetail, FollowUp, Lead, Page } from "@/types/crm";
+import type { Activity, Call, CallDetail, CallReview, FollowUp, Lead, Page } from "@/types/crm";
 
 /** Search text, filters and the page of a list. Every change starts at the first page. */
 export function useFilters(initial: Record<string, string>) {
@@ -172,6 +172,7 @@ function CallDialog({ id, onClose }: { id: string; onClose: () => void }) {
               ["Summary", call.summary ?? "None"],
             ]}
           />
+          {call.review && <CallQuality review={call.review} />}
           <h3 className="font-semibold">What was said</h3>
           {call.transcript.length === 0 && <p className="text-slate-500">No transcript.</p>}
           <ol className="space-y-2">
@@ -185,6 +186,53 @@ function CallDialog({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
       )}
     </Dialog>
+  );
+}
+
+const CHECKS: Record<string, string> = {
+  name_use: "Used the name a few times",
+  correct_facts: "Only correct facts",
+  one_question: "One question at a time",
+  closing_attempt: "Offered a next step",
+  polite: "Polite",
+};
+
+function CallQuality({ review }: { review: CallReview }) {
+  return (
+    <section aria-label="Call quality" className="space-y-3">
+      <h3 className="font-semibold">
+        Call quality: <span className="tabular-nums">{review.score}</span>/100
+      </h3>
+      <ul className="grid gap-1 sm:grid-cols-2">
+        {Object.entries(review.checks).map(([key, ok]) => (
+          <li key={key} className={ok ? "text-emerald-700" : "text-red-700"}>
+            {ok ? "✓" : "✗"} {CHECKS[key] ?? words(key)}
+          </li>
+        ))}
+      </ul>
+      <Facts
+        rows={[
+          ["Need", review.need.length ? review.need.join("; ") : "Not mentioned"],
+          ["Budget", review.budget ?? "Not mentioned"],
+          ["Objections", review.objections.length ? review.objections.join(", ") : "None"],
+          ["Outcome", words(review.outcome ?? "none")],
+          ["Next step", review.next_step ?? "None agreed"],
+        ]}
+      />
+      {review.weak_replies.length > 0 && (
+        <div>
+          <h4 className="font-medium">Weak replies</h4>
+          <ul className="mt-1 space-y-2">
+            {review.weak_replies.map((w, i) => (
+              <li key={i} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
+                <span className="block text-xs font-medium text-amber-800">{w.reasons.join(", ")}</span>
+                {w.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -49,9 +49,9 @@ _STAGE_GOALS = {
 }
 
 _OBJECTION_GUIDANCE = {
-    Objection.TOO_EXPENSIVE: "Accept that the price matters to them. Name one listed benefit that matches their need, "
-    "or a cheaper suitable product if one is listed.",
-    Objection.NEEDS_TIME: "Say that taking time is completely fine. Offer to answer one open question, nothing more.",
+    Objection.TOO_EXPENSIVE: "Accept that the price matters to them. If you do not know their budget, ask what budget "
+    "they have in mind; otherwise suggest a cheaper suitable product by name and price, if one is listed.",
+    Objection.NEEDS_TIME: "Say that taking time is completely fine, then ask when would be a good time to call them back.",
     Objection.NOT_INTERESTED: "Accept it, thank them, and stop selling. Do not ask why and do not offer anything else.",
     Objection.USES_COMPETITOR: "Respect their choice and never criticise the other product. You may ask what they "
     "would like it to do better.",

@@ -79,6 +79,11 @@ def _capture(folder: Path, samples: np.ndarray, result: Any, unclear: bool, rete
     (folder / f"{name}.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
 
 
+def _ends_call(message: Any) -> bool:
+    """The sales engine said goodbye with this reply (after a second no, for example)."""
+    return bool(((getattr(message, "meta", None) or {}).get("sales") or {}).get("end_call"))
+
+
 class ConversationBrain:
     def __init__(
         self,
@@ -109,6 +114,7 @@ class ConversationBrain:
             text=turn.assistant_message.content,
             model=turn.assistant_message.model,
             latency_ms=turn.total_ms,
+            end_call=_ends_call(turn.assistant_message),
         )
 
     async def reply_stream(
@@ -142,6 +148,7 @@ class ConversationBrain:
                         text=value.assistant_message.content,
                         model=value.assistant_message.model,
                         latency_ms=value.total_ms,
+                        end_call=_ends_call(value.assistant_message),
                     )
 
     async def record_interruption(

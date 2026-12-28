@@ -119,6 +119,8 @@ class EngineConfig:
     # With stream_reply: after the first sentence, wait up to this long for the rest of the
     # reply before speaking, so the voice is not made while the model still writes (one GPU).
     reply_gather_ms: int = 0
+    silence_goodbye_text: str = ""  # said before a session ends because the customer stayed silent
+    unclear_again_text: str = ""  # said when the customer is unclear again after being asked once
     max_message_s: float = 120.0  # cap on audio joined into one customer message
 
     @classmethod
@@ -173,6 +175,7 @@ class _Turn:
     committing: bool = False
     protected: bool = False  # cannot be interrupted (the AI disclosure on a phone call)
     ends_session: bool = False  # close the session once this was said
+    end_reason: str = "opening_finished"
     interrupted: bool = False
     heard: str | None = None  # what the customer heard before they interrupted
     reply: BrainReply | None = None
@@ -232,6 +235,7 @@ class VoiceSession:
         self._pending_ms = 0
         self._clarifications = 0
         self._reprompts = 0
+        self._goodbye_said = False
         self._expected_end = 0.0
 
     # --- lifecycle ---------------------------------------------------------------------
@@ -485,6 +489,12 @@ class VoiceSession:
             self._emit("ignored", turn=turn.number, reason="no_words")
             self._log("no_words", turn.number)
             return self._finish_turn(turn)
+        if transcript.unclear and cfg.clarify_unclear and cfg.unclear_again_text and self._clarifications == 1 and not turn.extended:
+            # Still not understood: offer an easier way instead of answering a guess.
+            self._clarifications += 1
+            self._log("unclear_speech", turn.number, data={"chars": len(text), "again": True})
+            self._emit("ignored", turn=turn.number, reason="unclear")
+            return await self._speak(turn, cfg.unclear_again_text, kind="notice")
         if transcript.unclear and cfg.clarify_unclear and self._clarifications < 1 and not turn.extended:
             # Never answer a guess. Asked once only: a second unclear try is answered, so a hard
             # line cannot trap the customer in "say it again".
@@ -779,7 +789,7 @@ class VoiceSession:
         if self.state in (State.PROCESSING, State.AI_SPEAKING):
             self._set_state(State.LISTENING)
         if turn.ends_session:
-            self._spawn(self.close("opening_finished"))
+            self._spawn(self.close(turn.end_reason))
 
     def _emit_metrics(self, turn: _Turn) -> None:
         m = turn.metrics
@@ -821,15 +831,19 @@ class VoiceSession:
     def _on_customer_silent(self) -> None:
         if self._reprompts >= self.config.max_reprompts:
             self._log("customer_silent", data={"action": "end", "reprompts": self._reprompts})
+            if self.config.silence_goodbye_text and not self._goodbye_said:
+                self._goodbye_said = True
+                self._say(self.config.silence_goodbye_text, protected=True, ends_session=True, end_reason="customer_silent")
+                return
             self._spawn(self.close("customer_silent"))
             return
         self._reprompts += 1
         self._log("customer_silent", data={"action": "reprompt", "reprompts": self._reprompts})
         self._say(self.config.reprompt_text)
 
-    def _say(self, text: str, *, protected: bool = False, ends_session: bool = False) -> None:
+    def _say(self, text: str, *, protected: bool = False, ends_session: bool = False, end_reason: str = "opening_finished") -> None:
         self._turn_counter += 1
-        turn = _Turn(self._turn_counter, "prompt", protected=protected, ends_session=ends_session)
+        turn = _Turn(self._turn_counter, "prompt", protected=protected, ends_session=ends_session, end_reason=end_reason)
         self._current = turn
         self._set_state(State.PROCESSING)
         turn.task = asyncio.create_task(self._run_prompt(turn, text))

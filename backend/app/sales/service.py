@@ -18,16 +18,18 @@ from typing import Any
 
 from app.ai.knowledge import KnowledgeSnippet
 from app.core.logging import get_logger
-from app.ai.safety import money_amounts
+from app.ai.safety import money_amounts, split_sentences
 from app.knowledge.facts import FactSheet, money, spoken_money
 from app.sales import signals
 from app.sales.advisor import Advice, SalesAdvisor
 from app.sales.closing import CLAIMS_BOOKING, FAILED, ClosingConfig, next_step, read_closing
 from app.sales.strategies import Strategies, Strategy
-from app.sales.strategies import guidance as strategy_guidance
+from app.sales.mood import ADVICE as MOOD_ADVICE
+from app.sales.mood import Mood
+from app.sales.mood import detect as detect_mood
 from app.sales.playbook import Objection, Playbook, Stage
 from app.sales.scoring import ProductFit, Score, score
-from app.sales.state import Evidence, MessageLike, NameFinder, SalesState, as_pending, next_stage, persuading, read
+from app.sales.state import Evidence, MessageLike, NameFinder, SalesState, as_pending, next_stage, persuading, read, refusals
 from app.sales.store import AssessmentData, SalesStore
 
 logger = get_logger("app.sales")
@@ -55,6 +57,56 @@ HUMAN_REPLY = (
     "Of course. I've noted that you'd like to speak with a person, and I won't go on with sales questions. "
     "Is there anything I should note for them?"
 )
+OFFER_RULE = ("- Mention an offer only if the catalogue lists it. Without one, never talk about discounts; "
+              "if asked, say you will check with the team.")
+GOODBYE = "I completely understand. Thank you for your time, and have a wonderful day."
+
+# The six stages of a call, as the prompt names them; the sales stage decides which one it is.
+CALL_STAGES = {
+    Stage.GREETING: "opening",
+    Stage.DISCOVER_NEEDS: "discovery",
+    Stage.UNDERSTAND_BUDGET: "discovery",
+    Stage.PRESENT_PRODUCTS: "offer",
+    Stage.EXPLAIN_BENEFITS: "offer",
+    Stage.HANDLE_OBJECTION: "objection",
+    Stage.CONFIRM_INTEREST: "closing",
+    Stage.NEXT_STEP: "closing",
+    Stage.DECLINED: "goodbye",
+    Stage.HUMAN_HANDOFF: "goodbye",
+}
+
+
+_SELLING = re.compile(r"\b(?:offer|discount|deal|priced at|costs?|available for|test drive|special|save)\b", re.I)
+_NOTHING_ELSE = re.compile(r"\b(?:that'?s all|nothing else|no,? thanks?|thank you|thanks|that'?s fine|all good|bye)\b", re.I)
+NAME_LIMIT = 3  # the customer's name in a whole call, greeting included
+_NAME_IN_CONTEXT = re.compile(r"The customer's name is ([^\W\d_][\w'-]*)\.")
+
+
+def without_name(sentence: str, name: str) -> str | None:
+    """'I understand, Ali.' -> 'I understand.'; 'Ali, it has ...' -> 'It has ...'."""
+    n = re.escape(name)
+    out = re.sub(rf"^\s*(?:(?:hi|hello|thanks|thank you|okay|ok|great|sure)\s+)?{n}\s*[,!.]\s*", "", sentence, flags=re.I)
+    out = re.sub(rf",\s*{n}\b", "", out, flags=re.I)
+    out = re.sub(rf"\s+{n}\b", "", out, flags=re.I)
+    out = re.sub(rf"\b{n}\b\s*,?\s*", "", out, flags=re.I).strip()
+    if len(out) < 3:
+        return None
+    return out[0].upper() + out[1:]
+
+
+def _norm(sentence: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", sentence.lower().replace("’", "'")).strip()
+
+
+def said_before(history: Sequence[MessageLike]) -> frozenset[str]:
+    """Every sentence the assistant already said, so none is said twice."""
+    out: set[str] = set()
+    for m in history:
+        if str(getattr(m, "role", "")).endswith(("assistant", "ASSISTANT")):
+            out.update(n for x in split_sentences(m.content or "") if len(n := _norm(x)) > 12)
+    return frozenset(out)
+
+
 _TOPIC_WORDS = {"needs": "what they need it for", "budget": "their budget", "timeline": "when they need it"}
 
 
@@ -97,6 +149,14 @@ class FeatureCheck:
         said = spoken_money(sheet.price, sheet.currency) or money(sheet.price, sheet.currency)
         return f"The price of the {sheet.name} is {said}."
 
+    _SEATS = re.compile(r"\b(\d{1,2}|two|three|four|five|six|seven|eight|nine)[\s-]*(?:seats?|seater)\b", re.I)
+    _SEATS_LISTED = re.compile(r"\bseats?\W{1,3}(\d{1,2})\b", re.I)
+    _NUMBERS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
+
+    def _seat_counts(self, text: str) -> set[int]:
+        found = {int(n) if n.isdigit() else self._NUMBERS[n.lower()] for n in self._SEATS.findall(text)}
+        return found | {int(n) for n in self._SEATS_LISTED.findall(text)}
+
     def wrong(self, sentence: str) -> bool:
         named = [pid for pid, _ in self._find(sentence)]
         if named:
@@ -104,6 +164,10 @@ class FeatureCheck:
         own = self._sheets.get(self._about or "")
         if own is None or sentence.rstrip().endswith("?"):
             return False
+        sheet = self._facts[self._about or ""]
+        said_seats, listed = self._seat_counts(sentence), self._seat_counts(sheet.text)
+        if said_seats and listed and not said_seats <= listed:
+            return True  # "seven seats" for a five-seat car
         others = set().union(*(words for pid, words in self._sheets.items() if pid != self._about))
         foreign = self._stems(sentence) & (others - own - self._said)
         return any(
@@ -128,6 +192,10 @@ class TurnPlan:
     persuading: bool = False  # the customer said no, and the playbook allows another try
     booked: bool = False  # a visit or callback really exists in the database
     asked_who: bool = False  # the customer asked whether they talk to a person or a machine
+    said_before: frozenset[str] = frozenset()  # sentences of earlier replies, normalised
+    name: str | None = None  # the customer's first name, from the call
+    name_uses: int = 0  # times it was already said in this call
+    upset: bool = False  # the customer is upset: nothing is offered
 
     def unwanted(self, sentence: str) -> str | None:
         """Why this sentence of the reply must be left out, if it must."""
@@ -141,6 +209,14 @@ class TurnPlan:
             return "repeated_ai_notice"
         if self.features is not None and self.features.wrong(sentence):
             return "unsupported_feature"
+        if self.said_before and _norm(sentence) in self.said_before:
+            return "repeated_sentence"
+        if self.upset and (money_amounts(sentence) or _SELLING.search(sentence)):
+            return "selling_when_upset"
+        if self.name and re.search(rf"\b{re.escape(self.name)}\b", sentence, re.I):
+            if self.name_uses >= NAME_LIMIT:
+                return "name_overuse"
+            self.name_uses += 1
         if not sentence.rstrip().endswith("?"):
             return None
         if self.state.declined and not self.persuading and not signals.offers_anything_else(sentence):
@@ -151,6 +227,8 @@ class TurnPlan:
         return None
 
     def instead(self, sentence: str, why: str) -> str | None:
+        if why == "name_overuse" and self.name:
+            return without_name(sentence, self.name)
         return self.features.truth(sentence) if why == "unsupported_feature" and self.features else None
 
 
@@ -196,6 +274,10 @@ class SalesService:
         if focus and (m := _CAMPAIGN_STRATEGY.search(focus)) and (chosen := self.strategies.by_id(m.group(1))):
             strategy = chosen  # the campaign chose how to sell
         said = f"{said} {self.playbook.next_step} {self.playbook.after_no}"
+        earlier = [m.content for m in history if str(getattr(m, "role", "")).endswith(("user", "USER"))]
+        mood = detect_mood(text, earlier)
+        name = m.group(1) if focus and (m := _NAME_IN_CONTEXT.search(focus)) else None
+        goodbye = self._goodbye(state, stage, history, text)
         plan = TurnPlan(
             state=state,
             stage=stage,
@@ -204,15 +286,42 @@ class SalesService:
             features=FeatureCheck(sheets, names, said),
             persuading=persuading(state, self.playbook),
             asked_who=bool(_ASKS_WHO.search(text)),
-            guidance=self.guidance(state, stage, advice.fit, strategy),
+            guidance=self.guidance(state, stage, advice.fit, strategy, mood)
+            + (f'\n- The call ends after this reply. Say only: "{GOODBYE}"' if goodbye and stage is not Stage.DECLINED else ""),
             budget=state.budget.amount if state.budget else None,
             reply=HUMAN_REPLY if just_asked else None,
-            meta={"stage": stage.value, "score": result.total, "suggested_products": advice.suggested,
-                  "strategy": strategy.id},
+            meta={"stage": stage.value, "call_stage": CALL_STAGES.get(stage, "discovery"), "mood": mood.value,
+                  "score": result.total, "suggested_products": advice.suggested, "strategy": strategy.id}
+            | ({"end_call": True} if goodbye and not just_asked else {}),
+            said_before=said_before(history),
+            name=name,
+            upset=mood is Mood.ANGRY,
+            name_uses=sum(
+                len(re.findall(rf"\b{re.escape(name)}\b", m.content or "", re.I))
+                for m in history if str(getattr(m, "role", "")).endswith(("assistant", "ASSISTANT"))
+            ) if name else 0,
         )
         if self.closing is not None and conversation_id is not None and plan.reply is None:
             await self._close(plan, [*history, current], conversation_id, strategy)
         return plan
+
+    def _goodbye(self, s: SalesState, stage: Stage, history: Sequence[MessageLike], text: str = "") -> str | None:
+        """When to thank them and end the call: after the last no the playbook accepts, or when
+        the next step is saved and they have nothing more to ask."""
+        if s.stop_calling or s.human_requested:
+            return None
+        last = next((m for m in reversed(history) if str(getattr(m, "role", "")).endswith(("assistant", "ASSISTANT"))), None)
+        sales = ((getattr(last, "meta", None) or {}).get("sales") or {}) if last is not None else {}
+        if sales.get("end_call"):
+            return None  # already said goodbye
+        if stage is Stage.DECLINED and refusals(s) > self.playbook.attempts_after_no:
+            return GOODBYE
+        done = (sales.get("closing") or {}).get("step") in ("callback_saved", "booked", "requested")
+        if done and "?" not in text and len(text.split()) <= 8 and (
+            signals.says_yes(text) or signals.short_no(text) or _NOTHING_ELSE.search(text)
+        ):
+            return GOODBYE
+        return None
 
     def strategy_for(
         self, s: SalesState, sheets: list[Any], shown: list[KnowledgeSnippet], named: list[str] | None = None, text: str = "",
@@ -274,55 +383,78 @@ class SalesService:
         plan.reply = step.reply
         plan.meta["closing"] = {"step": step.step}
 
-    def guidance(self, s: SalesState, stage: Stage, fit: ProductFit | None, strategy: Strategy | None = None) -> str:
+    def guidance(
+        self, s: SalesState, stage: Stage, fit: ProductFit | None, strategy: Strategy | None = None,
+        mood: Mood = Mood.NEUTRAL,
+    ) -> str:
+        """The advice for the next reply: the call stage (chosen here, never by the model), what the
+        customer already told us, and at most five rules for this stage."""
+        header = f"Call stage: {CALL_STAGES.get(stage, 'discovery')}."
         if stage is Stage.HUMAN_HANDOFF:
-            return (
-                "- The customer asked to speak with a person. Stop selling: do not recommend, persuade or ask sales questions.\n"
+            return header + (
+                "\n- The customer asked to speak with a person. Stop selling: do not recommend, persuade or ask sales questions.\n"
                 "- Only answer what they ask, briefly. Never say that a person is already on the way."
             )
         if stage is Stage.DECLINED:
-            return f"- The customer declined. {self.playbook.objection(Objection.NOT_INTERESTED)}"
-        lines: list[str] = []
+            end = (f'\n- The call ends after this reply. Say only: "{GOODBYE}"'
+                   ) if refusals(s) > self.playbook.attempts_after_no and not s.stop_calling else ""
+            return f"{header}\n- The customer declined. {self.playbook.objection(Objection.NOT_INTERESTED)}{end}"
+        told: list[str] = []
         for kind, label in (("need", "They need"), ("pain_point", "Their problem"), ("preference", "They prefer")):
             quotes = [f'"{n.evidence.quote}"' for n in s.current_needs if n.kind == kind][-3:]
             if quotes:
-                lines.append(f"- {label} (their words): {'; '.join(quotes)}")
+                told.append(f"- {label} (their words): {'; '.join(quotes)}")
         if s.budget:
             currency = s.budget.currency or (fit.currency if fit else self.default_currency)
-            lines.append(f"- Their budget: up to {money(s.budget.amount, currency)}. This is not the price of anything.")
+            told.append(f"- Their budget: up to {money(s.budget.amount, currency)}. This is not the price of anything.")
+        if s.timeline:
+            told.append(f"- When they need it: {s.timeline}.")
         if s.changed_requirements:
-            lines.append("- They have just changed what they want. Follow the new wish, not the earlier one.")
+            told.append("- They have just changed what they want. Follow the new wish, not the earlier one.")
         if rejected := [s.discussed[p] for p in s.rejected if p in s.discussed]:
-            lines.append(f"- They do not want: {', '.join(rejected)}. Do not suggest it again.")
+            told.append(f"- They do not want: {', '.join(rejected)}. Do not suggest it again.")
         if done := [words for topic, words in _TOPIC_WORDS.items() if topic in s.knows or s.asked.get(topic)]:
-            lines.append(f"- Do not ask again about {', '.join(done)}.")
+            told.append(f"- Do not ask again about {', '.join(done)}.")
+        st = strategy or self.strategies.general
+        step = f"a {st.visit} or a call back from {st.team}" if st.visit else f"a call back from {st.team}"
+        rules: list[str] = []
+        if mood is not Mood.NEUTRAL:
+            rules.append(f"- {MOOD_ADVICE[mood]}")
         if stage is Stage.HANDLE_OBJECTION:
             for objection in s.open_objections[:2]:
                 times = next((o.times for o in s.objections if o.type is objection), 1)
                 if objection is Objection.NOT_INTERESTED and persuading(s, self.playbook):
-                    lines.append(f"- {self.playbook.after_no}")
+                    rules.append(f"- {self.playbook.after_no}")
                 elif times > self.playbook.max_objection_replies:
-                    lines.append("- They have said this several times. Accept it, do not argue, and offer to end the conversation.")
+                    rules.append("- They have said this several times. Accept it, do not argue, and offer to end the conversation.")
                 else:
                     concern = objection.value.replace("_", " ")
-                    lines.append(f"- They raised a concern ({concern}). {self.playbook.objection(objection)}")
+                    rules.append(f"- They raised a concern ({concern}). First show you understand, then: {self.playbook.objection(objection)}")
+            rules.append(f"- Then offer the next step if it fits: {step}.")
         elif stage is Stage.NEXT_STEP:
             name = s.discussed.get(s.selected or "")
-            lines.append(f"- {self.playbook.goal(stage).replace('{next_step}', 'the next step')}" + (f" The product is {name}." if name else ""))
-            lines.append(f"- Next step: {self.next_step_text(strategy or self.strategies.general)} Never say that an order was placed.")
+            rules.append(f"- {self.playbook.goal(stage).replace('{next_step}', 'the next step')}" + (f" The product is {name}." if name else ""))
+            rules.append(f"- Next step: {self.next_step_text(st)} Never say that an order was placed.")
         else:
-            goal = self.playbook.goal(stage)
-            if "{next_step}" in goal:
-                st = strategy or self.strategies.general
-                goal = goal.replace("{next_step}", f"a {st.visit}" if st.visit else f"a call back from {st.team}")
-            lines.append(f"- A sensible next step: {goal}")
-        if strategy is not None and stage is not Stage.HANDLE_OBJECTION:
-            known = [f"timeline: {s.timeline}"] if s.timeline else []
-            lines.append(strategy_guidance(strategy, known))
-        elif strategy is not None:
-            lines += [f"- If they raise {k}: {v}" for k, v in strategy.objections.items()]
-        lines.append("- Answer what the customer just said first. Skip the next step when it does not fit.")
-        return "\n".join(lines)
+            goal = self.playbook.goal(stage).replace("{next_step}", f"a {st.visit}" if st.visit else f"a call back from {st.team}")
+            rules.append(f"- {goal}")
+            known = {k for k in ("needs", "budget", "timeline") if k in s.knows or s.asked.get(k)}
+            learn = [x for x in st.learn if not any(_TOPIC_WORDS[k].split()[-1] in x.lower() for k in known)]
+            useful = f" Useful to find out, one at a time, only when it helps you recommend: {'; '.join(learn)}." if learn else ""
+            pitch = f" If they ask what you suggest, recommend the listed product that fits best. {st.pitch[0]}" if st.pitch else ""
+            rules.append(f"- Sales approach for {st.name.lower()}.{useful}{pitch}")
+            if stage in (Stage.PRESENT_PRODUCTS, Stage.EXPLAIN_BENEFITS, Stage.CONFIRM_INTEREST):
+                rules.append(OFFER_RULE)
+            rules.append(f"- The natural next step for this product is {step}.")
+        if stage is Stage.HANDLE_OBJECTION:
+            rules.append(OFFER_RULE)
+        first = "- First answer exactly what the customer just said or asked, with short sentences. Then ask at most one question."
+        rules = [first, *rules[:4]]
+        parts = [header]
+        if told:
+            parts.append("What the customer already told you:\n" + "\n".join(told))
+        parts.append("Do now:\n" + "\n".join(rules))
+        return "\n".join(parts)
 
     # --- after the messages changed ------------------------------------------------------------
 

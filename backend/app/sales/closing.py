@@ -45,6 +45,13 @@ _OFFER = re.compile(
     r"|\bvisit (?:our|the) (?:showroom|store|shop|office)\b[^?]*\?",
     re.IGNORECASE,
 )
+# "I'm busy", "in a meeting", "not a good time": asked for a better time, never sold to.
+BUSY = re.compile(
+    r"\b(?:i'?m busy|i am busy|busy right now|busy at the moment|in a meeting|i'?m driving|i am driving|at work right now|"
+    r"can'?t talk|cannot talk|not a good time|bad time|not now|call (?:me )?(?:back |again )?later|another time|"
+    r"some other time|later please)\b",
+    re.IGNORECASE,
+)
 _VAGUE = re.compile(r"\b(morning|afternoon|evening|night|noon|lunch ?time)\b", re.IGNORECASE)
 
 
@@ -148,6 +155,8 @@ class Closing:
     callback_day: date | None = None
     callback_at: time | None = None
     callback_saved: bool = False
+    busy: bool = False  # their latest words: busy now, and no time for a call back given yet
+    asked_callback: bool = False  # our latest reply asked when to call back
     meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -164,6 +173,8 @@ def read_closing(messages: list[Any], today: date) -> Closing:
         if role == "assistant":
             step = _closing_meta(m)
             c.last_step = step.get("step")
+            opening = (getattr(m, "meta", None) or {}).get("opening")
+            c.asked_callback = c.last_step == "callback_when" or opening == "busy"
             if c.last_step == "callback_saved":
                 c.callback_saved = True
             if not c.last_step and _OFFER.search(text):
@@ -173,9 +184,13 @@ def read_closing(messages: list[Any], today: date) -> Closing:
         if role != "user":
             continue
         asked = c.last_step
-        if _CALLBACK.search(text) and not _NOT_NOW.search(text):
+        day_said, time_said = parse_day(text, today), parse_time(text)
+        if (_CALLBACK.search(text) and not _NOT_NOW.search(text)) or (
+            c.asked_callback and (day_said is not None or time_said is not None) and not c.wanted
+        ):
             c.callback = True
             c.callback_saved = False
+        c.busy = bool(BUSY.search(text)) and not c.callback
         if c.callback and not c.callback_saved:
             c.callback_day = parse_day(text, today) or c.callback_day
             got = parse_time(text)
@@ -246,6 +261,8 @@ def next_step(
     of = "for" if label and any(w in label for w in ("class", "lesson", "consultation", "call")) else "of"
     what = (f"{label} {of} the {product}" if product else label) or ""
 
+    if c.busy and not c.booked:
+        return Step("callback_when", "I'm sorry to catch you at a busy time. When would be a better time for us to call you back?")
     if c.callback and not c.callback_saved and not c.booked:
         if c.callback_day is None and c.callback_at is None:
             return Step("callback_when", "Of course. When would be a good time for a colleague to call you back?")
@@ -265,7 +282,8 @@ def next_step(
     if c.day is None:
         tail = f" We're open {hours}." if hours else ""
         again = "No problem. " if c.rejected_summary else "Great. "
-        return Step("ask_day", f"{again}Which day would suit you for the {label}?{tail}")
+        first, second = two_days(cfg, today)
+        return Step("ask_day", f"{again}Which day suits you better for the {label}, {first} or {second}?{tail}")
     if c.at is None:
         lead = "Which exact time" if c.vague_time else "What time"
         return Step("ask_time", f"{lead} on {say_when(c.day, None, today)} would suit you?")
@@ -290,6 +308,20 @@ def next_step(
         reply = (f"Thank you. I've passed your request for a {what} {when} to {team}, "
                  "and they will call you to confirm the time. Is there anything else I can help you with?")
     return Step(status, reply, book={"kind": "visit", "label": label, "status": status, "starts_at": starts, "when_text": when})
+
+
+def two_days(cfg: ClosingConfig, today: date) -> tuple[str, str]:
+    """The next two days the team works (from tomorrow), as spoken: a choice of two is easier
+    to answer than "which day?". Without opening hours, any day but Sunday."""
+    rules = parse_weekly_hours(cfg.hours) if cfg.hours else []
+    days: list[str] = []
+    for ahead in range(1, 15):
+        d = today + timedelta(days=ahead)
+        if (any(w == d.weekday() for w, _, _ in rules) if rules else d.weekday() != 6):
+            days.append("tomorrow" if ahead == 1 else _DAYS[d.weekday()].capitalize())
+        if len(days) == 2:
+            return days[0], days[1]
+    return "tomorrow", "the day after"
 
 
 def _next_free(cfg: ClosingConfig, start: datetime, taken: Any) -> datetime | None:

@@ -117,11 +117,14 @@ class Phones:
         return call_id
 
     def answered(self, **extra: Any) -> tuple[str, FakeMedia]:
-        """An outbound call that the customer answered, after the two-sentence greeting."""
+        """An outbound call that the customer answered, after the greeting: the two-sentence greeting, or
+        for a lead whose name we know the one-sentence "Hello, am I speaking with ...?"."""
         call_id = self.dialed(**extra)
         self.emit(CallAnswered(uuid.UUID(call_id)))
         media = self.media(call_id)
-        self.spoken(media, 2)
+        call = self.service.calls.get(uuid.UUID(call_id))
+        named = call is not None and call.profile is not None and call.profile.name is not None
+        self.spoken(media, 1 if named else 2)
         self.listening(call_id)
         return call_id, media
 

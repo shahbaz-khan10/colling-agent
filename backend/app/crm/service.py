@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -62,6 +63,7 @@ from app.models import (
     User,
     UserRole,
 )
+from app.sales.review import CallReview, review_call
 from app.telephony.numbers import InvalidPhoneNumberError, split_list, to_e164
 
 logger = get_logger("app.crm")
@@ -575,11 +577,33 @@ def call_detail(db: Session, user: User, call_id: uuid.UUID) -> CallDetail:
     ).all() if row[0].conversation_id else []
     return CallDetail(
         **read_call(row[0], row[1]).model_dump(),
+        review=_review(db, row[0], row[1], messages),
         transcript=[
             TranscriptLine(role="customer" if m.role is MessageRole.USER else "agent", text=m.content, at=m.created_at)
             for m in messages
         ],
     )
+
+
+def _review(db: Session, call: Call, customer: Customer | None, messages: Sequence[ConversationMessage]) -> CallReview | None:
+    """How the AI did on this call, and the notes for the sales team: need, budget, objections, outcome, next step."""
+    from app.knowledge.facts import spoken_money
+    from app.models.appointment import Appointment
+
+    lead = db.get(Lead, call.lead_id) if call.lead_id else None
+    need = [str(r.get("text") or r.get("quote")) for r in (lead.requirements or []) if not r.get("replaced") and (r.get("text") or r.get("quote"))][-5:] if lead else []
+    budget = None
+    if lead is not None and lead.budget_amount is not None:
+        budget = spoken_money(lead.budget_amount, lead.budget_currency) or f"{lead.budget_amount:,.0f} {lead.budget_currency or ''}".strip()
+    objections = [str(o.get("type", "")).replace("_", " ") for o in (lead.objections or [])] if lead else []
+    step = None
+    if call.conversation_id:
+        appt = db.scalars(select(Appointment).where(Appointment.conversation_id == call.conversation_id).order_by(Appointment.created_at.desc())).first()
+        if appt is not None:
+            what = appt.label or ("call back" if appt.kind == "callback" else "visit")
+            step = f"{what} {appt.when_text} ({appt.status})"
+    name = (customer.full_name if customer else None) or (lead.name if lead else None)
+    return review_call(messages, customer_name=name, outcome=call.result, need=need, budget=budget, objections=objections, next_step=step)
 
 
 # --- follow-ups -------------------------------------------------------------------------------------------------------

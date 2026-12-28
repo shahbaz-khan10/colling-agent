@@ -415,7 +415,7 @@ class ResponseShaper:
             return [VERIFICATION_RESPONSE]
         if self.unwanted is not None and (why := self.unwanted(sentence)):
             self.left_out.append(why)
-            if why not in ("pressure", "unsupported_feature", "unbacked_promise"):
+            if why not in ("pressure", "unsupported_feature", "unbacked_promise", "selling_when_upset"):
                 self._spare = self._spare or sentence
             replacement = self.instead(sentence, why) if self.instead else None
             if replacement is None or replacement in self._emitted:

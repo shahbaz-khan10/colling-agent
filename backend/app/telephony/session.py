@@ -33,6 +33,7 @@ from app.realtime.ports import BrainReply, SpokenAudio
 from app.realtime.vad import SAMPLE_RATE
 from app.telephony.intents import Intent, accepts_person, detect
 from app.telephony.media import MediaClosedError, MediaStream
+from app.telephony.opening import CallOpening
 from app.tts.providers.base import CancellationToken
 
 logger = get_logger("app.telephony.session")
@@ -111,6 +112,8 @@ class CallBrain:
         replies: ControlReplies = ControlReplies(),
         transfer_available: Callable[[], Awaitable[bool]] | None = None,
         on_transfer_unavailable: Callable[[], Awaitable[None]] | None = None,
+        opening: CallOpening | None = None,
+        on_wrong_person: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._brain = brain
         self._store = store
@@ -121,6 +124,9 @@ class CallBrain:
         self._on_opt_out = on_opt_out
         self._on_human_unavailable = on_human_unavailable
         self._replies = replies
+        self.opening = opening  # the fixed start of an outbound sales call
+        self._on_wrong_person = on_wrong_person
+        self._opening_undo: tuple[uuid.UUID, Any] | None = None
         self.action: str | None = None  # to carry out once the reply was spoken
         self._action_message: uuid.UUID | None = None
         self._last_reply = ""
@@ -129,9 +135,12 @@ class CallBrain:
         self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
     ) -> BrainReply:
         intent = detect(text) or (Intent.HUMAN if accepts_person(self._last_reply, text) else None)
+        if intent is None and conversation_id is not None and (said := await self._opening(text, conversation_id, before_commit)):
+            return said
         if intent is None or conversation_id is None:
             answered = await self._brain.reply(text, conversation_id, before_commit)
             self._last_reply = answered.text
+            self._goodbye(answered)
             return answered
         from app.ai.services.conversation_service import TurnSupersededError
 
@@ -159,20 +168,55 @@ class CallBrain:
         self.action, self._action_message = action, assistant.id
         return BrainReply(conversation_id, user.id, assistant.id, answer)
 
+    async def _opening(
+        self, text: str, conversation_id: uuid.UUID, before_commit: Callable[[], bool]
+    ) -> BrainReply | None:
+        """The opening's fixed reply, saved like any other, or None once the sales talk has begun."""
+        if self.opening is None or self.opening.done:
+            return None
+        before = self.opening.snapshot()
+        step = self.opening.handle(text)
+        if step is None:
+            return None
+        from app.ai.services.conversation_service import TurnSupersededError
+
+        if not before_commit():
+            raise TurnSupersededError("The turn was withdrawn before it was saved.")
+        if step.action == "wrong_person" and self._on_wrong_person is not None:
+            await self._on_wrong_person()
+        reply = AssistantReply(
+            content=step.reply, model=None, prompt_tokens=None, completion_tokens=None, latency_ms=None,
+            finish_reason="call_opening", meta={"opening": step.step},
+        )
+        _, user, assistant = await self._store.append_exchange(conversation_id, text, reply)
+        self._opening_undo = (assistant.id, before)
+        if step.action is not None:
+            self.action, self._action_message = step.action, assistant.id
+        self._last_reply = step.reply
+        return BrainReply(conversation_id, user.id, assistant.id, step.reply)
+
+    def _goodbye(self, answered: BrainReply) -> None:
+        if answered.end_call and self.action is None:
+            self.action, self._action_message = "goodbye", answered.assistant_message_id
+
     async def reply_stream(
         self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
     ) -> AsyncIterator[str | BrainReply]:
         """As `reply`, sentence by sentence. Requests the system acts on keep their fixed answer."""
         intent = detect(text) or (Intent.HUMAN if accepts_person(self._last_reply, text) else None)
-        if intent is not None and conversation_id is not None:
-            answered = await self.reply(text, conversation_id, before_commit)
-            yield answered.text
-            yield answered
-            return
+        opening = self.opening is not None and not self.opening.done
+        if (intent is not None or opening) and conversation_id is not None:
+            said = await self._opening(text, conversation_id, before_commit) if intent is None else None
+            answered = said or (await self.reply(text, conversation_id, before_commit) if intent is not None else None)
+            if answered is not None:
+                yield answered.text
+                yield answered
+                return
         async with aclosing(self._brain.reply_stream(text, conversation_id, before_commit)) as items:
             async for item in items:
                 if isinstance(item, BrainReply):
                     self._last_reply = item.text
+                    self._goodbye(item)
                 yield item
 
     async def record_interruption(self, conversation_id: uuid.UUID, assistant_message_id: uuid.UUID, spoken_text: str) -> None:
@@ -181,6 +225,8 @@ class CallBrain:
     async def discard(self, conversation_id: uuid.UUID, user_message_id: uuid.UUID, assistant_message_id: uuid.UUID) -> None:
         if assistant_message_id == self._action_message and self.action != "opted_out":
             self.action = None  # the customer kept talking; their whole sentence is judged again
+        if self.opening is not None and self._opening_undo and self._opening_undo[0] == assistant_message_id:
+            self.opening.restore(self._opening_undo[1])  # and the opening hears it again from where it was
         await self._brain.discard(conversation_id, user_message_id, assistant_message_id)
 
 
@@ -199,6 +245,7 @@ class CallSession:
         brain: CallBrain | None = None,
         filler: SpokenAudio | None = None,
         filler_after_s: float = 0.0,
+        fillers: list[SpokenAudio] | None = None,
     ) -> None:
         self.voice = session
         self.stream = stream
@@ -207,6 +254,10 @@ class CallSession:
         self._filler_after_s = filler_after_s
         self._filler_task: asyncio.Task[None] | None = None
         self._filler_playing = False
+        # Several fillers are taken in turn; after a turn with a filler, the next turn gets none.
+        self._fillers = fillers or ([filler] if filler else [])
+        self._filler_turn = 0
+        self._filled_last = False
         self._plays: set[asyncio.Task[None]] = set()
         stream.on_mark = self._on_mark
 
@@ -320,9 +371,12 @@ class CallSession:
             self._stop_filler()
             if self._filler_playing:
                 await self._silence()
-        elif kind == "transcript" and event.get("final") and self._filler and self._filler_after_s:
+        elif kind == "transcript" and event.get("final") and self._fillers and self._filler_after_s:
             self._stop_filler()
-            self._filler_task = asyncio.create_task(self._fill())
+            if self._filled_last:
+                self._filled_last = False  # not two turns in a row
+            else:
+                self._filler_task = asyncio.create_task(self._fill())
         elif kind == "state" and event["state"] in ("listening", "interrupted"):
             self._stop_filler()
             if self._brain is not None and self._brain.action is not None:
@@ -331,9 +385,11 @@ class CallSession:
 
     async def _fill(self) -> None:
         await asyncio.sleep(self._filler_after_s)
-        assert self._filler is not None
+        filler = self._fillers[self._filler_turn % len(self._fillers)]
+        self._filler_turn += 1
+        self._filled_last = True
         self._filler_playing = True
-        self._play(self._filler.data, "filler", "filler-end")
+        self._play(filler.data, "filler", "filler-end")
 
     def _stop_filler(self) -> None:
         # Once it is playing it finishes its few words; the reply is queued behind it.

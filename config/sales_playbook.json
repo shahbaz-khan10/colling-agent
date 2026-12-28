@@ -10,8 +10,8 @@
       "goal": "Answer them first. Then, if it fits naturally, ask what budget they have in mind so you can suggest the right product."
     }
   },
-  "attempts_after_no": 5,
+  "attempts_after_no": 1,
   "max_objection_replies": 4,
-  "after_no": "They said no. Do not give up yet, but stay polite, warm and never pushy. Accept it in a few words, then try one new angle that fits what they said: a different listed product (a cheaper one if price or budget is the problem), a listed payment plan, trade-in or offer, or the next step for this product. Ask one short question. Never repeat an angle you already tried.",
+  "after_no": "They said no once. You may try one gentle alternative, only this once, but stay polite, warm and never pushy. Accept it in a few words, then try one new angle that fits what they said: a different listed product of the same kind (a cheaper one if price or budget is the problem), a listed payment plan, trade-in or offer, or the next step for this product. Ask one short question. Never repeat an angle you already tried.",
   "next_step": "You cannot complete the order yourself. Confirm the product by name and price, then offer {next_step}. Ask if there is anything else they would like to know."
 }
