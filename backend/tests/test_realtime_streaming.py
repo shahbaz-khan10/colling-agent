@@ -104,3 +104,26 @@ async def test_a_brain_without_streaming_still_answers() -> None:
     reply = await h.wait_for("ai_reply")
     assert reply["text"].startswith("Sure.")
     await h.wait_for("state", state="listening", previous="ai_speaking")
+
+
+async def test_a_short_reply_is_written_whole_before_the_voice_starts() -> None:
+    # One GPU: the voice is not made while the model is still writing a short reply.
+    brain = StreamingBrain(["We have two models.", "Which one do you like?"], sentence_s=0.2)
+    h = Harness(brain=brain, config=engine_config(stream_reply=True, reply_gather_ms=1500, response_timeout_s=3.0))
+    await h.start()
+    await h.feed(speech(600) + silence(400))
+    await h.wait_for("ai_reply")
+    await h.wait_for("state", state="listening", previous="ai_speaking")
+    assert _index(h, "ai_reply") < _index(h, "audio")  # the whole reply was written first
+    assert [m["text"] for m in h.of("audio")] == ["We have two models.", "Which one do you like?"]
+
+
+async def test_a_slow_reply_does_not_wait_longer_than_the_limit() -> None:
+    brain = StreamingBrain(["We have two models.", "Both cancel noise.", "Which one do you like?"], sentence_s=0.6)
+    h = Harness(brain=brain, config=engine_config(stream_reply=True, reply_gather_ms=300, response_timeout_s=3.0))
+    await h.start()
+    await h.feed(speech(600) + silence(400))
+    await h.wait_for("ai_reply")
+    await h.wait_for("state", state="listening", previous="ai_speaking")
+    assert _index(h, "audio") < _index(h, "ai_reply")  # it spoke before the model had finished
+    assert [m["text"] for m in h.of("audio")] == ["We have two models.", "Both cancel noise.", "Which one do you like?"]

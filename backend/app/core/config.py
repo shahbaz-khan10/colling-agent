@@ -206,6 +206,10 @@ class Settings(BaseSettings):
     )
     # If the client never confirms playback, assume it ended after audio length + this.
     conv_playback_grace_s: float = Field(default=3.0, ge=0.5, le=30)
+    # Phone calls: once the first sentence of a reply is written, wait up to this long for the
+    # rest before speaking. The model and the voice share one GPU; speaking while the model
+    # still writes slows both, and the voice then falls behind and stutters. 0: speak at once.
+    telephony_reply_gather_ms: int = Field(default=1200, ge=0, le=5000)
     conv_max_sessions: int = Field(default=2, ge=1, le=20)
 
     # --- Product knowledge / RAG (Phase 6) ------------------------------------------

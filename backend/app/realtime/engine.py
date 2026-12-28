@@ -116,6 +116,9 @@ class EngineConfig:
     # Speak each sentence of the reply as soon as the model has written it (needs a brain with
     # `reply_stream`). Otherwise the whole reply is written first.
     stream_reply: bool = False
+    # With stream_reply: after the first sentence, wait up to this long for the rest of the
+    # reply before speaking, so the voice is not made while the model still writes (one GPU).
+    reply_gather_ms: int = 0
     max_message_s: float = 120.0  # cap on audio joined into one customer message
 
     @classmethod
@@ -590,7 +593,26 @@ class VoiceSession:
             return self._finish_turn(turn)
 
         async def sentences() -> AsyncIterator[str]:
-            yield first
+            ready, ended = [first], False
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + cfg.reply_gather_ms / 1000
+            while cfg.reply_gather_ms > 0 and (left := deadline - loop.time()) > 0:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=left)
+                except TimeoutError:
+                    break
+                if item is None or isinstance(item, TurnSupersededError):
+                    ended = True
+                    break
+                if isinstance(item, BaseException):
+                    self._error(getattr(item, "code", "llm_failed"), "The AI stopped in the middle of its answer.", turn=turn.number)
+                    ended = True
+                    break
+                ready.append(item)
+            for sentence in ready:
+                yield sentence
+            if ended:
+                return
             while True:
                 try:
                     item = await asyncio.wait_for(queue.get(), timeout=cfg.response_timeout_s)

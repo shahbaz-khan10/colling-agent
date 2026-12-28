@@ -456,6 +456,7 @@ class CallService:
                     engine.realtime.engine_config,
                     stream_speech=True,
                     stream_reply=True,
+                    reply_gather_ms=self.settings.telephony_reply_gather_ms,
                     endpoint=replace(
                         engine.realtime.engine_config.endpoint,
                         end_silence_ms=self.settings.telephony_end_silence_ms,
