@@ -240,5 +240,5 @@ test("a member can read the catalogue but not change it", async ({ page }) => {
 test("the catalogue needs a login", async ({ page }) => {
   await page.route("**/api/auth/me", (r) => r.fulfill({ status: 401, json: { error: { code: "not_signed_in", message: "Please sign in." } } }));
   await page.goto("/products");
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true }).first()).toBeVisible();
 });

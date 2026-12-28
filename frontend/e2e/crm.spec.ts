@@ -77,16 +77,19 @@ test("customer data is shown only after signing in", async ({ page }) => {
   await mock(page, {}, false);
   await page.goto("/customers");
   await expect(page.getByText("Sara Khan")).toHaveCount(0);
+  // On small screens the sign-in form opens from the "Sign in" button.
+  await expect(page.getByRole("button", { name: "Sign in", exact: true }).first()).toBeVisible();
+  if (!(await page.getByLabel("E-mail address").isVisible())) await page.getByRole("button", { name: "Sign in", exact: true }).first().click();
   await page.getByLabel("E-mail address").fill("owner@example.com");
   await page.getByLabel("Password").fill("wrong");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.locator("form").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByText("The e-mail address or the password is wrong.")).toBeVisible();
   await page.getByLabel("Password").fill("correct");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.locator("form").getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("link", { name: "Sara Khan" })).toBeVisible();
   await expect(page.getByRole("link", { name: "1 overdue" })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true }).first()).toBeVisible();
   await expect(page.getByText("Sara Khan")).toHaveCount(0);
 });
 
@@ -95,7 +98,7 @@ test("search, filter and pages of customers", async ({ page }) => {
   await page.goto("/customers");
   await expect(page.getByText("Do not call")).toBeVisible();
   await expect(page.getByText("1–25 of 60")).toBeVisible();
-  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect.poll(() => sent.at(-1)?.query.get("offset")).toBe("25");
   await page.getByRole("searchbox").fill("sara");
   await expect.poll(() => sent.at(-1)?.query.get("q")).toBe("sara");

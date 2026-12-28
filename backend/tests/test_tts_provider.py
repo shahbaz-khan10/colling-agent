@@ -29,6 +29,20 @@ def _model_dir(tmp_path: Path, *, kind: str = "custom_voice", speakers: list[str
     return d
 
 
+@pytest.fixture
+def qwen_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These checks come after the package check; CI does not install qwen-tts (local backend only)."""
+    import importlib.machinery
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: importlib.machinery.ModuleSpec("qwen_tts", None) if name == "qwen_tts" else real(name, *a),
+    )
+
+
 def _provider(path: Path) -> Qwen3TTSProvider:
     return Qwen3TTSProvider(model="Qwen3-TTS-test", model_path=path, device="cpu", dtype="auto")
 
@@ -42,7 +56,7 @@ async def test_missing_package_is_reported(tmp_path: Path, monkeypatch: pytest.M
     assert status.model_available is False and "qwen-tts package is not installed" in (status.message or "")
 
 
-async def test_missing_model_reports_download_command(tmp_path: Path) -> None:
+async def test_missing_model_reports_download_command(tmp_path: Path, qwen_installed: None) -> None:
     p = _provider(tmp_path / "nothing")
     status = await p.status()
     assert status.model_available is False and status.ready is False
@@ -51,18 +65,18 @@ async def test_missing_model_reports_download_command(tmp_path: Path) -> None:
         await p.ensure_ready()
 
 
-async def test_incomplete_download_is_not_available(tmp_path: Path) -> None:
+async def test_incomplete_download_is_not_available(tmp_path: Path, qwen_installed: None) -> None:
     p = _provider(_model_dir(tmp_path, weights=False))
     assert (await p.status()).model_available is False
     assert set(p.missing_files()) == {"model.safetensors", "speech_tokenizer/model.safetensors"}
 
 
-async def test_non_customvoice_model_is_rejected(tmp_path: Path) -> None:
+async def test_non_customvoice_model_is_rejected(tmp_path: Path, qwen_installed: None) -> None:
     status = await _provider(_model_dir(tmp_path, kind="base")).status()
     assert status.model_available is False and "CustomVoice" in (status.message or "")
 
 
-async def test_available_model_exposes_only_native_english_voices(tmp_path: Path) -> None:
+async def test_available_model_exposes_only_native_english_voices(tmp_path: Path, qwen_installed: None) -> None:
     p = _provider(_model_dir(tmp_path))
     assert (await p.status()).model_available is True
     voices = {v.id: v for v in p.voices()}

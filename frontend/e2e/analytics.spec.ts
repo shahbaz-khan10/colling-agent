@@ -94,7 +94,7 @@ test("business figures need a login", async ({ page }) => {
   const sent = await mock(page, {}, false);
   for (const path of ["/", "/sales", "/analytics"]) {
     await page.goto(path);
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in", exact: true }).first()).toBeVisible();
   }
   expect(sent).toHaveLength(0);
 });
@@ -156,7 +156,7 @@ test("a funnel stage opens the leads behind it", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Sara Khan" })).toBeVisible();
   await expect(page.getByLabel("Stage reached")).toHaveValue("qualified");
   expect(Object.fromEntries(sent.filter((s) => s.path === "leads").at(-1)!.query)).toMatchObject({ period: "month", stage: "qualified" });
-  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect.poll(() => sent.filter((s) => s.path === "leads").at(-1)!.query.get("offset")).toBe("25");
   await page.getByLabel("Search leads").fill("sara");
   await expect.poll(() => sent.filter((s) => s.path === "leads").at(-1)!.query.get("q")).toBe("sara");

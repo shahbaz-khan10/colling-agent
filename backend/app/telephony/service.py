@@ -159,9 +159,12 @@ class CallService:
                 await asyncio.wait_for(call.done.wait(), timeout=2)
             except (TimeoutError, AppError):
                 await self._finalize(call, Outcome.COMPLETED if call.answered_at else Outcome.CANCELED, "server_shutdown")
-        for task in list(self._tasks):
+        # Only tasks of this event loop can be awaited here (tests may run the app on several).
+        loop = asyncio.get_running_loop()
+        mine = [task for task in self._tasks if task.get_loop() is loop]
+        for task in mine:
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await asyncio.gather(*mine, return_exceptions=True)
         await self.provider.stop()
 
     def _spawn(self, coro: Any) -> asyncio.Task[Any]:
