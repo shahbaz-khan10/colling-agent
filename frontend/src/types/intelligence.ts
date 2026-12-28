@@ -69,6 +69,14 @@ export interface Verification {
   error?: string;
 }
 
+export interface Suggestion {
+  query: string;
+  strategy: string;
+  strategy_name: string;
+  industries: string[];
+  note: string;
+}
+
 export interface DiscoverResult {
   found: number;
   added: number;

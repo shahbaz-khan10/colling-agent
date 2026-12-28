@@ -81,7 +81,7 @@ class ProductFacts:
             id=str(product.id), name=product.name, category=product.category, description=product.description,
             features=list(product.features or []), specifications=list(product.specifications or []),
             price=product.price, currency=product.currency, offers=list(product.offers or []),
-            limitations=list(product.limitations or []), market=dict(product.market or {}),
+            limitations=list(product.limitations or []), market=_with_product_fields(product),
         )
 
     def seller(self, key: str) -> list[str]:
@@ -151,3 +151,13 @@ class ProductFacts:
             "missing": [{"field": k, "why": NEEDED[k]} for k in self.missing()],
             "completeness": self.completeness,
         }
+
+
+def _with_product_fields(product: Any) -> dict[str, Any]:
+    """The seller's market notes, plus the benefits and audience entered on the product itself."""
+    market = dict(product.market or {})
+    for attr, key in (("benefits", "unique_benefits"), ("target_audience", "target_market")):
+        extra = [x for x in (getattr(product, attr, None) or []) if x not in (market.get(key) or [])]
+        if extra:
+            market[key] = [*(market.get(key) or []), *extra][:12]
+    return market

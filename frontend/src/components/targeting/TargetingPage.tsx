@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { useAction, useLoad } from "@/components/crm/hooks";
 import { Dialog, Empty, Field, Loading, Problem, button, input, plainButton, when } from "@/components/crm/ui";
 import { get, post, put } from "@/lib/crmClient";
-import type { Basis, DiscoverResult, Finding, Market, ProductOverview, Prospect, Report, ReportSummary } from "@/types/intelligence";
+import type { Basis, DiscoverResult, Suggestion, Finding, Market, ProductOverview, Prospect, Report, ReportSummary } from "@/types/intelligence";
 
 const COUNTRIES = [
   "Pakistan", "United Arab Emirates", "Saudi Arabia", "United Kingdom", "United States", "India",
@@ -33,6 +33,10 @@ function SourceTag({ p }: { p: Prospect }) {
 
 function DiscoverPanel({ report, onDone }: { report: Report; onDone: () => void }) {
   const industries = useLoad("industries", () => get<string[]>("intelligence/discovery/industries"));
+  const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
+  const suggestion = useLoad(`suggest:${report.product_id}:${query}`, () =>
+    get<Suggestion>(`intelligence/discovery/suggest?${query ? `q=${encodeURIComponent(query)}` : `product_id=${report.product_id}`}`));
   const [city, setCity] = useState("");
   const [industry, setIndustry] = useState("");
   const [result, setResult] = useState<DiscoverResult | null>(null);
@@ -49,6 +53,26 @@ function DiscoverPanel({ report, onDone }: { report: Report; onDone: () => void 
     <div className="mb-4 rounded-xl border border-slate-200 bg-white/60 p-4">
       <p className="text-sm font-medium text-slate-800">Find companies automatically</p>
       <p className="mt-1 text-xs text-slate-500">Searches OpenStreetMap (free, public business listings) in {report.country}. Only businesses, no private people. Everything found stays &quot;Not contacted&quot;.</p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <Field label="What are you selling? (optional)">
+          <input className={input} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Laptop, CRM software, property…"
+            onKeyDown={(e) => { if (e.key === "Enter") setQuery(search.trim()); }} />
+        </Field>
+        <button type="button" className={plainButton} onClick={() => setQuery(search.trim())}>Suggest buyers</button>
+      </div>
+      {suggestion.data && suggestion.data.industries.length > 0 && (
+        <div className="mt-2 text-xs text-slate-600">
+          <span>Businesses that may buy {query ? `“${query}”` : "this product"} ({suggestion.data.strategy_name}): </span>
+          <span className="mt-1 inline-flex flex-wrap gap-1.5">
+            {suggestion.data.industries.map((i) => (
+              <button key={i} type="button" onClick={() => setIndustry(i)}
+                className={`rounded-full px-2 py-0.5 ring-1 ring-inset ${industry === i ? "bg-brand-600 text-white ring-brand-600" : "bg-white text-slate-700 ring-slate-200 hover:ring-brand-300"}`}>
+                {i}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <Field label="City"><input className={input} value={city} onChange={(e) => setCity(e.target.value)} placeholder="Lahore" /></Field>
         <Field label="Industry">

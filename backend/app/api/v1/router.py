@@ -7,6 +7,7 @@ from app.api.v1.endpoints import (
     calls,
     crm,
     health,
+    campaigns,
     intelligence,
     knowledge,
     products,
@@ -38,5 +39,6 @@ api_router.include_router(crm.router)
 api_router.include_router(workspace.router)
 api_router.include_router(analytics.router)
 api_router.include_router(intelligence.router)
+api_router.include_router(campaigns.router)
 
 # Future phases register their routers here.

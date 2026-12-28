@@ -112,6 +112,12 @@ def product_chunks(product: dict[str, Any], *, max_chars: int) -> list[ChunkDraf
     if product.get("limitations"):
         for part in _pack(product["limitations"], max_chars=body, joiner="; "):
             chunks.append(ChunkDraft(ChunkKind.LIMITATIONS, f"{name} limitations: {part}."))
+    for field, kind, title in (("benefits", ChunkKind.FEATURES, "benefits for the customer"),
+                               ("target_audience", ChunkKind.OVERVIEW, "is meant for"),
+                               ("terms", ChunkKind.LIMITATIONS, "terms and conditions")):
+        if product.get(field):
+            for part in _pack(product[field], max_chars=body, joiner="; "):
+                chunks.append(ChunkDraft(kind, f"{name} {title}: {part}."))
     return chunks
 
 

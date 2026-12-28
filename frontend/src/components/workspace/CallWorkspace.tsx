@@ -8,6 +8,7 @@ import { useSession } from "@/components/crm/SignedIn";
 import { useAction, useLoad } from "@/components/crm/hooks";
 import { customerName } from "@/components/crm/ui";
 import { get, post } from "@/lib/crmClient";
+import type { Campaign } from "@/types/campaigns";
 import type { Call, CallDetail, Lead, LeadDetail, Page, Playbook } from "@/types/crm";
 import { ACTIVE_CALL_STATUSES } from "@/types/crm";
 
@@ -107,6 +108,17 @@ export function CallWorkspace() {
         .some((v) => v!.toLowerCase().includes(needle)),
   );
   const [selected, setSelected] = useState<string | null>(null);
+  // Opened from a campaign: /live-calls?campaign=<id>&lead=<id>
+  const [campaignId, setCampaignId] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setCampaignId(params.get("campaign"));
+    if (params.get("lead")) setSelected(params.get("lead"));
+  }, []);
+  const campaign = useLoad(`workspace-campaign-${campaignId ?? ""}`, () =>
+    campaignId ? get<Campaign>(`campaigns/${campaignId}`) : Promise.resolve(null),
+  );
+  const activeCampaign = campaign.data && campaign.data.id === campaignId ? campaign.data : null;
   const lead = sorted.find((l) => l.id === selected) ?? sorted[0] ?? null;
   const detail = useLoad(`workspace-lead-${lead?.id ?? ""}`, () =>
     lead ? get<LeadDetail>(`crm/leads/${lead.id}`) : Promise.resolve(null),
@@ -182,8 +194,10 @@ export function CallWorkspace() {
   const hang = useAction();
   useEffect(() => {
     setAgreed(false);
-    setPurpose(lead?.product_name ? `To tell them about the ${lead.product_name} they asked about` : "");
-  }, [lead?.id, lead?.product_name]);
+    setPurpose(
+      activeCampaign?.purpose ?? (lead?.product_name ? `To tell them about the ${lead.product_name} they asked about` : ""),
+    );
+  }, [lead?.id, lead?.product_name, activeCampaign?.purpose]);
 
   const startCall = () =>
     start.act(async () => {
@@ -192,6 +206,7 @@ export function CallWorkspace() {
         consent_source: source.trim(),
         consent_obtained_at: new Date().toISOString(),
         purpose: purpose.trim() || null,
+        ...(activeCampaign ? { campaign_id: activeCampaign.id } : {}),
       });
       setCall({ ...c, transcript: [] });
       setCallId(c.id);
@@ -297,6 +312,13 @@ export function CallWorkspace() {
 
                 {!live && (
                   <div className={s.consent}>
+                    {activeCampaign && (
+                      <p>
+                        <span>Campaign: <b>{activeCampaign.name}</b> · {activeCampaign.strategy.name}
+                          {activeCampaign.status !== "active" && ` · ${activeCampaign.status}: activate it to call`}</span>{" "}
+                        <button type="button" className={s.btn} onClick={() => setCampaignId(null)}>Not for this call</button>
+                      </p>
+                    )}
                     <label>
                       <span>Reason for the call (the agent may say this)</span>
                       <input type="text" dir="auto" value={purpose} onChange={(e) => setPurpose(e.target.value)} maxLength={500} />

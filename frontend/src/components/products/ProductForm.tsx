@@ -42,6 +42,9 @@ interface Draft {
   faqs: string;
   limitations: string;
   related: string;
+  benefits: string;
+  target_audience: string;
+  terms: string;
   is_active: boolean;
   offers: OfferRow[];
 }
@@ -60,6 +63,9 @@ function toDraft(p: Product | null): Draft {
     stock_quantity: p?.stock_quantity != null ? String(p.stock_quantity) : "",
     faqs: (p?.faqs ?? []).map((f) => `${f.question} => ${f.answer}`).join("\n"),
     limitations: (p?.limitations ?? []).join("\n"),
+    benefits: (p?.benefits ?? []).join("\n"),
+    target_audience: (p?.target_audience ?? []).join("\n"),
+    terms: (p?.terms ?? []).join("\n"),
     related: (p?.related ?? []).join(", "),
     is_active: p?.is_active ?? true,
     offers: toRows(p?.offers ?? []),
@@ -99,6 +105,9 @@ function toInput(d: Draft): { body: ProductInput; problems: string[] } {
     stock_quantity: d.stock_quantity.trim() ? Number(d.stock_quantity) : null,
     faqs,
     limitations: lines(d.limitations),
+    benefits: lines(d.benefits),
+    target_audience: lines(d.target_audience),
+    terms: lines(d.terms),
     related: d.related
       .split(",")
       .map((r) => r.trim())
@@ -314,6 +323,24 @@ export function ProductForm({
               placeholder="Can I swim with them? => No, they are sweat resistant only."
             />
             <span className={hint}>One per line, as &quot;Question? =&gt; Answer&quot;.</span>
+          </label>
+          <label>
+            <span className={label}>Benefits for the customer</span>
+            <textarea className={input} rows={3} value={draft.benefits} onChange={(e) => set("benefits", e.target.value)}
+              placeholder="Saves fuel on daily city drives" />
+            <span className={hint}>What it does for the customer. One per line.</span>
+          </label>
+          <label>
+            <span className={label}>Target audience</span>
+            <textarea className={input} rows={3} value={draft.target_audience} onChange={(e) => set("target_audience", e.target.value)}
+              placeholder="Small families; first-time buyers" />
+            <span className={hint}>Who it is meant for. One per line.</span>
+          </label>
+          <label className="sm:col-span-2">
+            <span className={label}>Terms and conditions</span>
+            <textarea className={input} rows={2} value={draft.terms} onChange={(e) => set("terms", e.target.value)}
+              placeholder="1 year warranty; billed monthly per user" />
+            <span className={hint}>Conditions the agent may state exactly as written. One per line.</span>
           </label>
           <label>
             <span className={label}>Limitations</span>

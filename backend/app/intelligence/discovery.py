@@ -44,6 +44,10 @@ _TAGS: list[tuple[re.Pattern[str], list[tuple[str, str]]]] = [
     (re.compile(r"travel", re.I), [("shop", "travel_agency")]),
     (re.compile(r"furniture", re.I), [("shop", "furniture")]),
     (re.compile(r"call cent|telecom", re.I), [("office", "telecommunication")]),
+    (re.compile(r"\bit (?:compan|firm|services?)|software house|software compan", re.I), [("office", "it")]),
+    (re.compile(r"cowork", re.I), [("amenity", "coworking_space")]),
+    (re.compile(r"retail|supermarket|department store", re.I), [("shop", "department_store"), ("shop", "supermarket")]),
+    (re.compile(r"office|compan|corporate|business", re.I), [("office", "company")]),
 ]
 
 
@@ -58,7 +62,8 @@ def tags_for(industry: str) -> list[tuple[str, str]]:
 def supported_industries() -> list[str]:
     return ["Car dealerships", "Car rental", "Real estate agencies", "Insurance", "Logistics and delivery", "Electronics retail",
             "Mobile phone shops", "Gyms and fitness centres", "Schools and colleges", "Hotels", "Restaurants",
-            "Clinics and hospitals", "Pharmacies", "Banks", "Travel agencies", "Furniture shops", "Call centres"]
+            "Clinics and hospitals", "Pharmacies", "Banks", "Travel agencies", "Furniture shops", "Call centres",
+            "IT companies", "Coworking spaces", "Retail shops", "Offices and companies"]
 
 
 def _safe(value: str) -> str:

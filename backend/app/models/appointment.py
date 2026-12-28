@@ -19,6 +19,8 @@ class Appointment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     conversation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)  # "visit" | "callback"
+    # What the visit is called for this product: "test drive", "demo", "property viewing" ...
+    label: Mapped[str | None] = mapped_column(String(40))
     # booked: inside the configured hours and a free slot; requested: hours unknown, the team confirms.
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)

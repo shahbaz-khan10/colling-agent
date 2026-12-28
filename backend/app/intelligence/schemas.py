@@ -139,6 +139,16 @@ class DiscoverRequest(BaseModel):
     industry: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
 
 
+class Suggestion(BaseModel):
+    """Which kinds of businesses may buy a product, from its sales strategy."""
+
+    query: str
+    strategy: str
+    strategy_name: str
+    industries: list[str]
+    note: str
+
+
 class DiscoverResult(BaseModel):
     found: int
     added: int

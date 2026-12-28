@@ -81,6 +81,7 @@ class Call(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # When the finished call was entered in the CRM; NULL = still to do.
     crm_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     purpose: Mapped[str | None] = mapped_column(Text)
+    campaign_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), index=True)
 
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

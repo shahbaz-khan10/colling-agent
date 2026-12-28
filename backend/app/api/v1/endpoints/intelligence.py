@@ -23,6 +23,7 @@ from app.intelligence.discovery import DiscoveryError, supported_industries
 from app.intelligence.schemas import (
     DiscoverRequest,
     DiscoverResult,
+    Suggestion,
     MarketInfo,
     ProductOverview,
     ProspectCreate,
@@ -105,6 +106,11 @@ class DiscoveryFailedError(ServiceUnavailableError):
 @router.get("/discovery/industries", response_model=list[str], summary="Industries that automatic discovery can search")
 async def discovery_industries() -> list[str]:
     return supported_industries()
+
+
+@router.get("/discovery/suggest", response_model=Suggestion, summary="Business buyers worth searching for a product or search term")
+async def discovery_suggest(user: CurrentUser, q: str = "", product_id: uuid.UUID | None = None) -> Suggestion:
+    return Suggestion.model_validate(await service.suggest(user, q, product_id))
 
 
 @router.post("/reports/{report_id}/discover", response_model=DiscoverResult, summary="Find companies on OpenStreetMap (free public data)")

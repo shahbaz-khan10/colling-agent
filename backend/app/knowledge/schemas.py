@@ -124,6 +124,9 @@ class _ProductFields(BaseModel):
     faqs: list[FAQ] = Field(default_factory=list, max_length=100)
     limitations: list[str] = Field(default_factory=list, max_length=50)
     related: list[str] = Field(default_factory=list, max_length=20, description="Names or SKUs")
+    benefits: list[str] = Field(default_factory=list, max_length=30, description="What it does for the customer")
+    target_audience: list[str] = Field(default_factory=list, max_length=20, description="Who it is meant for")
+    terms: list[str] = Field(default_factory=list, max_length=30, description="Terms and conditions of sale")
     is_active: bool = True
 
     @field_validator("name")
@@ -157,7 +160,7 @@ class _ProductFields(BaseModel):
     def _short_list(cls, v: list[str]) -> list[str]:
         return _clean_list(v, max_len=_SHORT)
 
-    @field_validator("limitations")
+    @field_validator("limitations", "benefits", "target_audience", "terms")
     @classmethod
     def _limits(cls, v: list[str]) -> list[str]:
         return _clean_list(v, max_len=1000)
@@ -223,6 +226,9 @@ class ProductRead(BaseModel):
     faqs: list[FAQ]
     limitations: list[str]
     related: list[str]
+    benefits: list[str] = []
+    target_audience: list[str] = []
+    terms: list[str] = []
     is_active: bool
     created_at: datetime
     updated_at: datetime

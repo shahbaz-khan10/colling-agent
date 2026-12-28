@@ -23,6 +23,8 @@ from app.knowledge.facts import FactSheet, money, spoken_money
 from app.sales import signals
 from app.sales.advisor import Advice, SalesAdvisor
 from app.sales.closing import CLAIMS_BOOKING, FAILED, ClosingConfig, next_step, read_closing
+from app.sales.strategies import Strategies, Strategy
+from app.sales.strategies import guidance as strategy_guidance
 from app.sales.playbook import Objection, Playbook, Stage
 from app.sales.scoring import ProductFit, Score, score
 from app.sales.state import Evidence, MessageLike, NameFinder, SalesState, as_pending, next_stage, persuading, read
@@ -43,6 +45,7 @@ _SAYS_AI = re.compile(
     r"|\bnot a (?:real )?(?:human|person)\b",
     re.IGNORECASE,
 )
+_CAMPAIGN_STRATEGY = re.compile(r"Campaign sales strategy: ([a-z0-9_]{2,40})")
 _ASKS_WHO = re.compile(
     r"\b(?:human|robot|bot|real person|machine|computer|recording|recorded|ai|a\.i\.|artificial|automated|who (?:is|are) (?:this|you))\b",
     re.IGNORECASE,
@@ -161,6 +164,7 @@ class SalesService:
         self.advisor = advisor
         self.default_currency = default_currency
         self.closing = closing
+        self.strategies = Strategies(playbook.strategies)
         self._locks: weakref.WeakValueDictionary[uuid.UUID, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def _names(self) -> NameFinder:
@@ -170,20 +174,27 @@ class SalesService:
 
     async def plan(
         self, text: str, history: Sequence[MessageLike], snippets: list[KnowledgeSnippet],
-        conversation_id: uuid.UUID | None = None,
+        conversation_id: uuid.UUID | None = None, focus: str | None = None,
     ) -> TurnPlan:
+        """`focus`: text about why we are talking (a call's purpose), naming the product in focus."""
         current = as_pending(text, history)
         names = await self._names()
+        focus_ids = [pid for pid, _ in names(focus)] if focus else []
+        named_now = [pid for pid, _ in names(text)]
         state = read([*history, current], names)
         stage = state.stage = next_stage(state, self.playbook)
         advice = await self.advisor.advise(text, state, snippets) if self.advisor else Advice()
         result = score(state, advice.fit, self.playbook)
         just_asked = state.human_requested is not None and state.human_requested.sequence == current.sequence
         shown = advice.snippets or snippets
-        relevant = dict.fromkeys([*list(state.discussed)[-4:], *(x.product_id for x in shown if x.product_id)])
+        relevant = dict.fromkeys([*list(state.discussed)[-4:], *named_now, *focus_ids[:2],
+                                  *(x.product_id for x in shown if x.product_id)])
         sheets = await self.advisor.sheets(list(relevant)) if self.advisor else []
         said = " ".join([*(m.content for m in history if str(getattr(m, "role", "")).endswith(("user", "USER"))), text])
         # The next step and the persuasion advice are ours to say, whichever product the customer chose.
+        strategy = self.strategy_for(state, sheets, shown, named_now + focus_ids[:2], text)
+        if focus and (m := _CAMPAIGN_STRATEGY.search(focus)) and (chosen := self.strategies.by_id(m.group(1))):
+            strategy = chosen  # the campaign chose how to sell
         said = f"{said} {self.playbook.next_step} {self.playbook.after_no}"
         plan = TurnPlan(
             state=state,
@@ -193,16 +204,35 @@ class SalesService:
             features=FeatureCheck(sheets, names, said),
             persuading=persuading(state, self.playbook),
             asked_who=bool(_ASKS_WHO.search(text)),
-            guidance=self.guidance(state, stage, advice.fit),
+            guidance=self.guidance(state, stage, advice.fit, strategy),
             budget=state.budget.amount if state.budget else None,
             reply=HUMAN_REPLY if just_asked else None,
-            meta={"stage": stage.value, "score": result.total, "suggested_products": advice.suggested},
+            meta={"stage": stage.value, "score": result.total, "suggested_products": advice.suggested,
+                  "strategy": strategy.id},
         )
         if self.closing is not None and conversation_id is not None and plan.reply is None:
-            await self._close(plan, [*history, current], conversation_id)
+            await self._close(plan, [*history, current], conversation_id, strategy)
         return plan
 
-    async def _close(self, plan: TurnPlan, messages: list[Any], conversation_id: uuid.UUID) -> None:
+    def strategy_for(
+        self, s: SalesState, sheets: list[Any], shown: list[KnowledgeSnippet], named: list[str] | None = None, text: str = "",
+    ) -> Strategy:
+        """The product in focus decides how to sell: the chosen one, else the latest discussed, else one
+        named now or in the call's purpose, else the best knowledge match for a real question (a
+        greeting such as "Hello." matches products by chance, so it never decides)."""
+        by_id = {sh.product_id: sh for sh in sheets}
+        guessed = [str(x.product_id) for x in shown if x.product_id] if len(text.split()) >= 4 else []
+        order = [s.selected, *reversed(list(s.discussed)), *(named or []), *guessed]
+        for pid in order:
+            if pid and pid in by_id:
+                return self.strategies.for_product(by_id[pid].category, by_id[pid].name)
+        return self.strategies.general
+
+    def next_step_text(self, strategy: Strategy) -> str:
+        step = f"a {strategy.visit} or a call back from {strategy.team}" if strategy.visit else f"a call back from {strategy.team}"
+        return self.playbook.next_step.replace("{next_step}", step)
+
+    async def _close(self, plan: TurnPlan, messages: list[Any], conversation_id: uuid.UUID, strategy: Strategy) -> None:
         """The closing step, if one is due: a fixed reply, and a booking saved before it is said."""
         cfg = self.closing
         assert cfg is not None
@@ -220,12 +250,12 @@ class SalesService:
         def taken(start: datetime) -> int:
             return sum(1 for t in times if start <= t < start + timedelta(hours=1))
 
-        step = next_step(c, cfg, product, taken, now)
+        step = next_step(c, cfg, product, taken, now, visit=strategy.visit, team=strategy.team)
         if c.booked:
-            plan.guidance += (f"\n- A {cfg.label} is already {c.booked['status']} for {c.booked['when']}. "
+            plan.guidance += (f"\n- A {c.booked.get('label') or 'visit'} is already {c.booked['status']} for {c.booked['when']}. "
                               "Do not offer or book another one; ask if there is anything else.")
-        elif c.wanted is False and not c.visit_declined and plan.stage is Stage.NEXT_STEP:
-            plan.guidance += f"\n- Offer a {cfg.label}: ask \"Would you like to book a {cfg.label}?\""
+        elif (label := cfg.label or strategy.visit) and not c.wanted and not c.visit_declined and plan.stage is Stage.NEXT_STEP:
+            plan.guidance += f"\n- Offer a {label}: ask \"Would you like to book a {label}?\""
         if step is None:
             return
         if step.book is not None:
@@ -244,7 +274,7 @@ class SalesService:
         plan.reply = step.reply
         plan.meta["closing"] = {"step": step.step}
 
-    def guidance(self, s: SalesState, stage: Stage, fit: ProductFit | None) -> str:
+    def guidance(self, s: SalesState, stage: Stage, fit: ProductFit | None, strategy: Strategy | None = None) -> str:
         if stage is Stage.HUMAN_HANDOFF:
             return (
                 "- The customer asked to speak with a person. Stop selling: do not recommend, persuade or ask sales questions.\n"
@@ -278,10 +308,19 @@ class SalesService:
                     lines.append(f"- They raised a concern ({concern}). {self.playbook.objection(objection)}")
         elif stage is Stage.NEXT_STEP:
             name = s.discussed.get(s.selected or "")
-            lines.append(f"- {self.playbook.goal(stage)}" + (f" The product is {name}." if name else ""))
-            lines.append(f"- Next step: {self.playbook.next_step} Never say that an order was placed.")
+            lines.append(f"- {self.playbook.goal(stage).replace('{next_step}', 'the next step')}" + (f" The product is {name}." if name else ""))
+            lines.append(f"- Next step: {self.next_step_text(strategy or self.strategies.general)} Never say that an order was placed.")
         else:
-            lines.append(f"- A sensible next step: {self.playbook.goal(stage)}")
+            goal = self.playbook.goal(stage)
+            if "{next_step}" in goal:
+                st = strategy or self.strategies.general
+                goal = goal.replace("{next_step}", f"a {st.visit}" if st.visit else f"a call back from {st.team}")
+            lines.append(f"- A sensible next step: {goal}")
+        if strategy is not None and stage is not Stage.HANDLE_OBJECTION:
+            known = [f"timeline: {s.timeline}"] if s.timeline else []
+            lines.append(strategy_guidance(strategy, known))
+        elif strategy is not None:
+            lines += [f"- If they raise {k}: {v}" for k, v in strategy.objections.items()]
         lines.append("- Answer what the customer just said first. Skip the next step when it does not fit.")
         return "\n".join(lines)
 

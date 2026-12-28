@@ -59,8 +59,9 @@ logger = get_logger("app.knowledge")
 T = TypeVar("T")
 
 # Fields whose change rebuilds the product's chunks (price, stock and offers are never indexed).
-_DESCRIPTIVE = ("name", "category", "description", "features", "specifications", "faqs", "limitations")
-_LIST_FIELDS = {"features", "specifications", "faqs", "limitations"}
+_DESCRIPTIVE = ("name", "category", "description", "features", "specifications", "faqs", "limitations",
+                "benefits", "target_audience", "terms")
+_LIST_FIELDS = {"features", "specifications", "faqs", "limitations", "benefits", "target_audience", "terms"}
 
 
 class ProductNotFoundError(NotFoundError):

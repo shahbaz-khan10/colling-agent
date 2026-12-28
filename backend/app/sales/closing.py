@@ -1,4 +1,4 @@
-"""Closing: from "yes, a test drive" to a booking that really exists.
+"""Closing: from "yes, a test drive" (or a demo, a viewing, a trial class) to a booking that really exists.
 
 Steps: the customer wants a visit (test drive) -> which day -> which time -> the time is
 checked against the configured opening hours and the bookings already made -> the details
@@ -25,20 +25,26 @@ _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "augu
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 
+# Visits for any product: test drive, demo, viewing, trial class, consultation, store visit.
+_VISIT_WORDS = r"(?:test ?drive|visit|appointment|demo(?:nstration)?|viewing|trial(?: class| lesson)?|consultation)"
 _WANTS_VISIT = re.compile(
-    r"\b(?:book|arrange|schedule|take|have|do|want|like|go for)\b[^.?!]{0,25}\b(?:test ?drive|visit|appointment|demo)\b"
-    r"|\btest ?drive\b[^.?!]{0,15}\b(?:please|would be (?:good|great|nice))\b"
-    r"|\b(?:come|visit)\b[^.?!]{0,20}\b(?:showroom|see (?:it|the car)|try it)\b",
+    rf"\b(?:book|arrange|schedule|set up|take|have|do|want|like|go for|get)\b[^.?!]{{0,25}}\b{_VISIT_WORDS}\b"
+    rf"|\b{_VISIT_WORDS}\b[^.?!]{{0,15}}\b(?:please|would be (?:good|great|nice))\b"
+    r"|\b(?:come|visit)\b[^.?!]{0,20}\b(?:showroom|store|shop|office|site|see (?:it|the \w+)|try it)\b",
     re.IGNORECASE,
 )
-_NO_VISIT = re.compile(r"\b(?:no|not|don't|do not|never)\b[^.?!]{0,20}\b(?:test ?drive|visit|appointment|come)\b", re.IGNORECASE)
+_NO_VISIT = re.compile(rf"\b(?:no|not|don't|do not|never)\b[^.?!]{{0,20}}\b(?:{_VISIT_WORDS[3:-1]}|come)\b", re.IGNORECASE)
 _CALLBACK = re.compile(
     r"\b(?:call|ring|phone)\s+(?:me\s+)?(?:back|later|again|tomorrow|on\s+\w+day|at\s+\d|in the (?:morning|afternoon|evening))"
     r"|\bcall ?back\b",
     re.IGNORECASE,
 )
 _NOT_NOW = re.compile(r"\b(?:don't|do not|never|stop)\b[^.?!]{0,10}\bcall", re.IGNORECASE)
-_OFFER = re.compile(r"\b(?:test ?drive|visit (?:our|the) showroom)\b[^?]*\?", re.IGNORECASE)
+_OFFER = re.compile(
+    rf"\b(?:book|arrange|schedule|set up|like|want)\b[^.?!]{{0,30}}\b{_VISIT_WORDS}\b[^?]*\?"
+    r"|\bvisit (?:our|the) (?:showroom|store|shop|office)\b[^?]*\?",
+    re.IGNORECASE,
+)
 _VAGUE = re.compile(r"\b(morning|afternoon|evening|night|noon|lunch ?time)\b", re.IGNORECASE)
 
 
@@ -202,7 +208,7 @@ def read_closing(messages: list[Any], today: date) -> Closing:
 
 @dataclass(frozen=True)
 class ClosingConfig:
-    label: str = "test drive"
+    label: str = ""  # fixed name for every visit; empty: the product's sales strategy names it
     hours: str = ""  # weekly opening hours; empty = unknown, so nothing is promised
     slots_per_hour: int = 2
     timezone: str = "Asia/Karachi"
@@ -228,12 +234,17 @@ def describe_hours(cfg: ClosingConfig) -> str:
     return ", ".join(p.strip() for p in cfg.hours.split(",") if p.strip())
 
 
-def next_step(c: Closing, cfg: ClosingConfig, product: str | None, taken: Any, now: datetime | None = None) -> Step | None:
-    """`taken(start: datetime) -> int`: visits already booked in the hour starting then."""
+def next_step(
+    c: Closing, cfg: ClosingConfig, product: str | None, taken: Any, now: datetime | None = None,
+    *, visit: str | None = None, team: str = "our sales team",
+) -> Step | None:
+    """`taken(start: datetime) -> int`: visits already booked in the hour starting then.
+    `visit`: what this product's visit is called (test drive, demo); None: callbacks only."""
     now = now or cfg.now()
     today = now.date()
-    label = cfg.label
-    what = f"{label} of the {product}" if product else label
+    label = cfg.label or visit
+    of = "for" if label and any(w in label for w in ("class", "lesson", "consultation", "call")) else "of"
+    what = (f"{label} {of} the {product}" if product else label) or ""
 
     if c.callback and not c.callback_saved and not c.booked:
         if c.callback_day is None and c.callback_at is None:
@@ -248,7 +259,7 @@ def next_step(c: Closing, cfg: ClosingConfig, product: str | None, taken: Any, n
             book={"kind": "callback", "status": "requested", "starts_at": starts, "when_text": when},
         )
 
-    if c.booked or not c.wanted or c.visit_declined:
+    if not label or c.booked or not c.wanted or c.visit_declined:
         return None
     hours = describe_hours(cfg)
     if c.day is None:
@@ -264,21 +275,21 @@ def next_step(c: Closing, cfg: ClosingConfig, product: str | None, taken: Any, n
         return Step("ask_day", "That time has already passed or is too soon. Which other day and time would suit you?")
     if hours:
         if not _open_at(cfg, c.day, c.at):
-            return Step("ask_time", f"Sorry, the showroom is open {hours}. Which time within those hours would suit you?")
+            return Step("ask_time", f"Sorry, {team} is available {hours}. Which time within those hours would suit you?")
         if taken(starts) >= cfg.slots_per_hour:
             free = _next_free(cfg, starts, taken)
             offer = f" Would {say_when(free.date(), free.time(), today)} work instead?" if free else " Which other day would suit you?"
             return Step("ask_time", f"I'm sorry, {when} is already fully booked.{offer}")
     if not c.confirmed:
-        ask = "Shall I book it?" if hours else "Shall I pass this request to the showroom team?"
+        ask = "Shall I book it?" if hours else f"Shall I pass this request to {team}?"
         return Step("confirm", f"So that's a {what} {when}. {ask}", book=None)
     status = "booked" if hours else "requested"
     if status == "booked":
         reply = f"Done. Your {what} is booked for {when}. Our team will be expecting you. Is there anything else I can help you with?"
     else:
-        reply = (f"Thank you. I've passed your request for a {what} {when} to the showroom team, "
+        reply = (f"Thank you. I've passed your request for a {what} {when} to {team}, "
                  "and they will call you to confirm the time. Is there anything else I can help you with?")
-    return Step(status, reply, book={"kind": "visit", "status": status, "starts_at": starts, "when_text": when})
+    return Step(status, reply, book={"kind": "visit", "label": label, "status": status, "starts_at": starts, "when_text": when})
 
 
 def _next_free(cfg: ClosingConfig, start: datetime, taken: Any) -> datetime | None:

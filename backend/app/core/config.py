@@ -95,8 +95,9 @@ class Settings(BaseSettings):
     ai_phone_max_chars: int = Field(default=350, ge=60, le=2000)
 
     # Persona
-    ai_assistant_name: str = Field(default="", max_length=60)
-    ai_company_name: str = Field(default="", max_length=100)
+    # Who the AI says it is. Left empty, the defaults below are used.
+    ai_assistant_name: str = Field(default="John", max_length=60)
+    ai_company_name: str = Field(default="SK Company", max_length=100)
     ai_english_variant: Literal["american", "british"] = "american"
 
     # --- Speech-to-text (Phase 3) ----------------------------------------------
@@ -235,7 +236,8 @@ class Settings(BaseSettings):
     # inside SALES_VISIT_HOURS and while a slot is free; without hours it is passed to the team
     # as a request, never promised.
     sales_closing_enabled: bool = True
-    sales_visit_label: str = Field(default="test drive", min_length=2, max_length=40)
+    # Empty: each product's sales strategy names its visit (test drive, demo, viewing, trial class).
+    sales_visit_label: str = Field(default="", max_length=40)
     sales_visit_hours: str = ""  # e.g. "Mon-Sat 10:00-18:00"
     sales_visit_slots_per_hour: int = Field(default=2, ge=1, le=50)
     sales_playbook_file: str = ""

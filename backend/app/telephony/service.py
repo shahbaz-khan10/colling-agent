@@ -104,6 +104,7 @@ class ActiveCall:
     purpose: str | None = None
     voice: str | None = None
     record: bool = False
+    campaign: dict[str, Any] | None = None  # purpose, audience and sales strategy of its campaign
     status: CallStatus = CallStatus.QUEUED
     conversation_id: uuid.UUID | None = None
     answered_at: float | None = None
@@ -256,6 +257,14 @@ class CallService:
             raise CallNotPermittedError("Set AI_COMPANY_NAME first: customers must be told who is calling.")
         if req.voice:
             self._engine().tts.resolve_voice(req.voice, None)
+        campaign = None
+        if req.campaign_id is not None:
+            from app.campaigns.service import for_call
+
+            campaign = await asyncio.to_thread(for_call, None, req.campaign_id)
+            if campaign["status"] != "active":
+                raise CallNotPermittedError(f"The campaign is {campaign['status']}: only an active campaign can be called.")
+        purpose = req.purpose or (campaign or {}).get("purpose")
         async with self._place_lock:
             if idempotency_key and (earlier := await self.store.by_idempotency_key(idempotency_key)):
                 if earlier.phone_number != number:
@@ -286,15 +295,15 @@ class CallService:
             await self._require_engine()
             row = await self.store.create(
                 id=uuid.uuid4(), provider=self.provider.name, direction=CallDirection.OUTBOUND, phone_number=number,
-                our_number=s.telephony_caller_id or None, status=CallStatus.QUEUED, purpose=req.purpose,
-                lead_id=req.lead_id, authorized_by=req.authorized_by, consent=req.consent.model_dump(mode="json"),
+                our_number=s.telephony_caller_id or None, status=CallStatus.QUEUED, purpose=purpose,
+                lead_id=req.lead_id, campaign_id=req.campaign_id, authorized_by=req.authorized_by, consent=req.consent.model_dump(mode="json"),
                 idempotency_key=idempotency_key,
             )
             record = (
                 s.telephony_recording_enabled and self.provider.capabilities.recording and req.consent.recording
             )
             call = ActiveCall(
-                row.id, CallDirection.OUTBOUND, number, purpose=req.purpose, voice=req.voice, record=record
+                row.id, CallDirection.OUTBOUND, number, purpose=purpose, voice=req.voice, record=record, campaign=campaign
             )
             self.calls[call.id] = call
         logger.info("Outbound call created", extra={"call_id": str(call.id)})
@@ -525,6 +534,10 @@ class CallService:
             lines.append(f"- Reason for the call: {call.purpose.rstrip('. ')}. If they ask why you are calling, say this plainly.")
         elif call.direction is CallDirection.OUTBOUND:
             lines.append("- If they ask why you are calling, say plainly that it is to tell them about our products.")
+        if call.campaign:
+            if call.campaign.get("audience"):
+                lines.append(f"- This call is for customers like: {call.campaign['audience'][:300]}.")
+            lines.append(f"- Campaign sales strategy: {call.campaign['strategy_id']}")
         if self.handoff_targets:
             lines.append("- A human colleague can take over, but only offer it if the customer asks for a person or is "
                          "clearly upset with you, and at most once in the call. Otherwise keep helping them yourself.")

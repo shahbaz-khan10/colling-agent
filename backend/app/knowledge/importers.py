@@ -155,7 +155,7 @@ _CSV_ALIASES = {
     "related_products": "related",
     "active": "is_active",
 }
-_CSV_LIST_FIELDS = {"features", "limitations", "related"}
+_CSV_LIST_FIELDS = {"features", "limitations", "related", "benefits", "target_audience", "terms"}
 _CSV_FIELDS = set(ProductCreate.model_fields) | {
     "offer_title",
     "offer_description",

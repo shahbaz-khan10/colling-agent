@@ -47,6 +47,7 @@ class CallLeadRequest(BaseModel):
     consent_obtained_at: datetime | None = Field(default=None, description="When they agreed. Needed if they once declined.")
     recording: bool = Field(default=False, description="They also agreed to be recorded.")
     purpose: str | None = Field(default=None, max_length=500, description="Why we call; the AI may tell the customer.")
+    campaign_id: uuid.UUID | None = Field(default=None, description="One of your organization's active campaigns.")
 
 
 class ObjectionReply(BaseModel):
@@ -108,6 +109,10 @@ async def call_lead(
     lead = await run_in_threadpool(service.lead_detail, db, user, body.lead_id)  # also checks they may see it
     if not lead.customer.phone_number:
         raise NoPhoneNumberError("This customer has no phone number.")
+    if body.campaign_id is not None:  # only a campaign of the user's own organization
+        from app.campaigns.service import for_call
+
+        await run_in_threadpool(for_call, user.organization_id, body.campaign_id)
     request = OutboundCallRequest(
         phone_number=lead.customer.phone_number,
         authorized_by=f"{user.full_name} <{user.email}>"[:200],
@@ -116,6 +121,7 @@ async def call_lead(
         ),
         purpose=body.purpose,
         lead_id=lead.id,
+        campaign_id=body.campaign_id,
     )
     call, created = await calls.place_call(request, idempotency_key=idempotency_key)
     await run_in_threadpool(_link, db, call.id, lead.customer.id, user.organization_id)

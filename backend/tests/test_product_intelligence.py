@@ -455,3 +455,24 @@ def test_discovery_errors_are_explained(office: SimpleNamespace) -> None:
     rep = office.client.post(f"{API}/reports", json={"product_id": str(office.agent), "country": "Pakistan"}).json()
     r = office.client.post(f"{API}/reports/{rep['id']}/discover", json={"city": "Lahore", "industry": "Quantum consulting"})
     assert r.status_code == 503 and "No public map category" in r.text
+
+
+@pytest_db
+@pytest.mark.parametrize(("q", "strategy", "industry"), [
+    ("Car", "vehicles", "Car rental"), ("Laptop", "computers", "Schools and colleges"),
+    ("Property", "property", "Offices and companies"), ("CRM Software", "software", "Real estate agencies"),
+    ("Business Website Development", "services", "Restaurants"),
+])
+def test_the_lead_finder_works_for_every_kind_of_product(office: SimpleNamespace, q: str, strategy: str, industry: str) -> None:
+    r = office.client.get(f"{API}/discovery/suggest", params={"q": q})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["strategy"] == strategy and industry in body["industries"] and "private people are never searched" in body["note"]
+    for name in body["industries"]:
+        assert discovery.tags_for(name), name  # every suggestion can really be searched
+
+
+@pytest_db
+def test_suggestions_follow_the_catalogue_product(office: SimpleNamespace) -> None:
+    r = office.client.get(f"{API}/discovery/suggest", params={"product_id": str(office.agent)})
+    assert r.status_code == 200 and r.json()["industries"]

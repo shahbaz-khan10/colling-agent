@@ -67,7 +67,7 @@ class AssessmentData:
     has_signals: bool
 
 
-BUYER_FOLLOW_UP = "The customer wants to buy or book a test drive: call back to arrange it."
+BUYER_FOLLOW_UP = "The customer wants to buy or arrange the next step (visit, demo or order): call back to arrange it."
 
 @dataclass
 class Analytics:
@@ -408,7 +408,7 @@ class SalesStore:
                     Appointment.status.in_(("booked", "requested")),
                 ).order_by(Appointment.created_at.desc()).limit(1)
             ).first()
-            return {"status": row.status, "when": row.when_text, "product": row.product_name} if row else None
+            return {"status": row.status, "when": row.when_text, "product": row.product_name, "label": row.label} if row else None
 
     def _visit_times(self, start: datetime, end: datetime) -> list[datetime]:
         with self._session_factory() as session:

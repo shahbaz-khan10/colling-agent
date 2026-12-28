@@ -147,7 +147,7 @@ export const NAV_ITEMS: NavItem[] = [
 const BUILT_ROUTES = new Set([
   "/", "/playground", "/speech", "/voice", "/conversation", "/products",
   "/customers", "/leads", "/follow-ups", "/call-history", "/settings",
-  "/sales", "/analytics", "/system", "/live-calls", "/targeting",
+  "/sales", "/analytics", "/system", "/live-calls", "/targeting", "/campaigns",
 ]);
 
 /** Modules that are still placeholders for later phases. */

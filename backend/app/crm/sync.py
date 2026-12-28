@@ -290,7 +290,7 @@ def _appointments(db: Session, call: Call, lead: Lead | None, customer: Customer
     ).all()
     for appt in rows:
         visit = appt.kind == "visit"
-        what = f"Test drive / visit{f': {appt.product_name}' if appt.product_name else ''}"
+        what = f"{(appt.label or 'Visit').capitalize()}{f': {appt.product_name}' if appt.product_name else ''}"
         notes = (f"{what}, {appt.when_text}. Booked by the AI on a call." if appt.status == "booked"
                  else f"{what}, {appt.when_text}. Requested on a call: call the customer to confirm the time.") if visit \
             else f"The customer asked for a call back {appt.when_text}."

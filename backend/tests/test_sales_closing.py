@@ -14,7 +14,10 @@ from sqlalchemy import select
 from app.database.session import get_sessionmaker
 from app.models import Appointment
 from app.sales.closing import CLAIMS_BOOKING, ClosingConfig, next_step, parse_day, parse_time, read_closing, say_when
-from tests.test_sales_api import SPORT, Shop, shop  # noqa: F401
+from tests.test_sales_api import PREFIX, Shop, shop  # noqa: F401
+
+CAR = {"name": f"{PREFIX} Breeze Hatchback", "category": "Cars", "description": "A 5-seat city hatchback.",
+       "features": ["1.0 litre petrol engine", "Reverse camera"], "price": "3890000", "currency": "PKR"}
 
 TZ = ZoneInfo("Asia/Karachi")
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=TZ)  # a Wednesday
@@ -39,7 +42,7 @@ def you(text: str) -> Msg:
 
 
 def step_for(messages: list[Msg], cfg: ClosingConfig = HOURS, taken: Any = lambda _: 0) -> Any:
-    return next_step(read_closing(messages, TODAY), cfg, "Breeze 1.0 Hatchback", taken, NOW)
+    return next_step(read_closing(messages, TODAY), cfg, "Breeze 1.0 Hatchback", taken, NOW, visit="test drive", team="our showroom team")
 
 
 # --- understanding days and times ------------------------------------------------------------
@@ -84,13 +87,13 @@ def test_full_booking_flow_with_hours() -> None:
     m += [ai(s.reply, "confirm"), you("Yes")]
     s = step_for(m)
     assert s.step == "booked" and "is booked for Saturday, 26 December at 11 am" in s.reply
-    assert s.book == {"kind": "visit", "status": "booked", "starts_at": datetime(2026, 12, 26, 11, tzinfo=TZ), "when_text": "Saturday, 26 December at 11 am"}
+    assert s.book == {"kind": "visit", "label": "test drive", "status": "booked", "starts_at": datetime(2026, 12, 26, 11, tzinfo=TZ), "when_text": "Saturday, 26 December at 11 am"}
 
 
 def test_without_hours_nothing_is_promised() -> None:
     m = [ai("Would you like to book a test drive?"), you("Sure, tomorrow at 4 pm")]
     s = step_for(m, UNKNOWN)
-    assert s.step == "confirm" and "pass this request to the showroom team" in s.reply
+    assert s.step == "confirm" and "pass this request to our showroom team" in s.reply
     m += [ai(s.reply, "confirm"), you("yes")]
     s = step_for(m, UNKNOWN)
     assert s.step == "requested" and "booked" not in s.reply and "call you to confirm" in s.reply
@@ -99,8 +102,8 @@ def test_without_hours_nothing_is_promised() -> None:
 
 def test_closed_hours_past_times_and_full_slots_are_refused() -> None:
     base = [ai("Would you like to book a test drive?"), you("yes")]
-    assert "open Mon-Sat 10:00-18:00" in step_for([*base, you("Sunday at 11 am")]).reply
-    assert "open Mon-Sat" in step_for([*base, you("Saturday at 8 pm")]).reply
+    assert "our showroom team is available Mon-Sat 10:00-18:00" in step_for([*base, you("Sunday at 11 am")]).reply
+    assert "available Mon-Sat" in step_for([*base, you("Saturday at 8 pm")]).reply
     assert "already passed" in step_for([*base, you("today at 9 am")]).reply
     full = step_for([*base, you("Saturday at 11 am")], taken=lambda start: 1 if start.hour == 11 else 0)
     assert full.step == "ask_time" and "fully booked" in full.reply and "Saturday, 26 December at 12 pm" in full.reply
@@ -141,7 +144,7 @@ def test_callback_request_is_saved_honestly() -> None:
 def test_already_booked_means_no_second_booking() -> None:
     c = read_closing([you("I want a test drive Saturday at 11 am")], TODAY)
     c.booked = {"status": "booked", "when": "Saturday", "product": "Breeze"}
-    assert next_step(c, HOURS, "Breeze", lambda _: 0, NOW) is None
+    assert next_step(c, HOURS, "Breeze", lambda _: 0, NOW, visit="test drive") is None
 
 
 @pytest.mark.parametrize(("sentence", "claims"), [
@@ -173,8 +176,8 @@ def _appointments(cid: str) -> list[Appointment]:
 @pytest.mark.db
 def test_a_test_drive_is_booked_only_after_it_was_saved(shop: Shop) -> None:  # noqa: F811
     open_all_week = {"sales_visit_hours": "Mon-Sun 09:00-20:00"}
-    shop.product(SPORT)
-    _say(shop, "Tell me about the AeroRun earbuds", "They are made for running. Would you like to book a test drive?", **open_all_week)
+    shop.product(CAR)
+    _say(shop, f"Tell me about the {PREFIX} Breeze Hatchback", "It is a 5-seat city car. Would you like to book a test drive?", **open_all_week)
     assert _say(shop, "Yes", **open_all_week).startswith("Great. Which day")
     assert shop.llm is not None and shop.llm.requests == []  # fixed reply, the model was not asked
     assert _say(shop, "Tomorrow", **open_all_week).startswith("What time on tomorrow")

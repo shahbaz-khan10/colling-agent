@@ -11,6 +11,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from app.sales.strategies import Strategy
+
 
 class Stage(str, enum.Enum):
     GREETING = "greeting"
@@ -89,6 +91,8 @@ class ScoreWeights(_Strict):
 
 class Playbook(_Strict):
     stages: dict[Stage, StageConfig] = Field(default_factory=dict)
+    # How to sell each kind of product; replaces or adds to the built-ins (app/sales/strategies.py).
+    strategies: list[Strategy] = Field(default_factory=list, max_length=40)
     objections: dict[Objection, str] = Field(default_factory=dict)
     weights: ScoreWeights = ScoreWeights()
     interested_from: int = Field(default=35, ge=1, le=100)
@@ -105,9 +109,10 @@ class Playbook(_Strict):
         max_length=500,
     )
     # How a purchase really continues. Spoken to customers, so it must be true.
+    # "{next_step}" is replaced with this product's next step (a test drive, a demo ...).
     next_step: str = Field(
-        default="You cannot take the order yourself. Say that a person from the team completes the order, "
-        "and that they can ask to talk to a person now.",
+        default="You cannot take the order yourself. Confirm the product by name and price, then offer {next_step}. "
+        "Say that a person from the team completes the order, and that they can ask to talk to a person now.",
         max_length=500,
     )
 

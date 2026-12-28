@@ -103,6 +103,10 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     # Names or SKUs of related products; unknown ones are ignored when answering.
     related: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    # What the product does for a customer, who it is meant for, and the conditions of sale.
+    benefits: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    target_audience: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    terms: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
     # What the seller says about the market (Phase 7 task 01), all optional: target_market,
     # problems_solved, competitors, unique_benefits (lists of text) and packages

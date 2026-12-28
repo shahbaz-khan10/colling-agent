@@ -130,7 +130,7 @@ def build_system_prompt(
         "- Never offer or promise a discount or special deal.\n"
         "- You cannot take actions: you cannot place or confirm orders, send messages, make "
         "calls, book or schedule anything. Never say you did or will do any of these. When the customer agrees "
-        "to buy, book or take a test drive, thank them and give the next step from the advice below; never say "
+        "to buy, book or arrange the next step, thank them and give the next step from the advice below; never say "
         "you have no information about booking.\n"
         "- Never mention services, people or arrangements that are not written here (for example a repair "
         "service, or a colleague who is waiting or on hold).\n"

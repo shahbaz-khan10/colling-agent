@@ -52,6 +52,9 @@ export interface Product {
   faqs: FAQ[];
   limitations: string[];
   related: string[];
+  benefits?: string[];
+  target_audience?: string[];
+  terms?: string[];
   is_active: boolean;
   created_at: string;
   updated_at: string;

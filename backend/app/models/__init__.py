@@ -6,6 +6,7 @@ Each will reference `organizations.id`.
 """
 
 from app.models.appointment import Appointment
+from app.models.campaign import Campaign, CampaignLead
 from app.models.call import Call, CallDirection, CallStatus, DoNotCall, HandoffStatus
 from app.models.conversation import (
     Conversation,
@@ -39,6 +40,8 @@ from app.models.user import User, UserRole, UserSession
 
 __all__ = [
     "Appointment",
+    "Campaign",
+    "CampaignLead",
     "Call",
     "CallDirection",
     "CallStatus",

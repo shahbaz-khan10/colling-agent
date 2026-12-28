@@ -261,3 +261,26 @@ async def verify(user: User, report_id: uuid.UUID, prospect_id: uuid.UUID) -> di
             return _prospect_dict(p)
 
     return await asyncio.to_thread(save)
+
+
+async def suggest(user: User, query: str, product_id: uuid.UUID | None) -> dict[str, Any]:
+    """Lead Finder for any product: "Laptop", "CRM software", a product in the catalogue."""
+    from app.intelligence.discovery import supported_industries, tags_for
+    from app.sales.strategies import Strategies
+
+    category, name = query.strip()[:100] or None, None
+    if product_id is not None:
+        def load() -> tuple[str | None, str]:
+            with get_sessionmaker()() as db:
+                p = db.get(Product, product_id)
+                if p is None or (p.organization_id not in (None, user.organization_id)):
+                    raise ReportNotFoundError("Product not found.")
+                return p.category, p.name
+        category, name = await asyncio.to_thread(load)
+    strategy = Strategies().for_product(category, name)
+    known = set(supported_industries())
+    industries = [i for i in strategy.buyers if i in known and tags_for(i)]
+    return {
+        "query": query or name or "", "strategy": strategy.id, "strategy_name": strategy.name, "industries": industries,
+        "note": "Businesses that may buy this; private people are never searched. Each result must still be checked by a person.",
+    }

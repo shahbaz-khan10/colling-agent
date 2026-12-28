@@ -28,6 +28,7 @@ class OutboundCallRequest(BaseModel):
     consent: Consent
     purpose: str | None = Field(default=None, max_length=500, description="Why we call; the AI may tell the customer.")
     lead_id: uuid.UUID | None = None
+    campaign_id: uuid.UUID | None = Field(default=None, description="An active campaign: its purpose, audience and sales strategy are used.")
     voice: str | None = Field(default=None, max_length=40)
 
 
@@ -51,6 +52,7 @@ class CallRead(BaseModel):
     lead_id: uuid.UUID | None
     conversation_id: uuid.UUID | None
     purpose: str | None
+    campaign_id: uuid.UUID | None = None
     started_at: datetime
     answered_at: datetime | None
     ended_at: datetime | None

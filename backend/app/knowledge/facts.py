@@ -172,8 +172,14 @@ def build_fact_sheet(
         if product.specifications:
             specs = "; ".join(f"{s['name']}: {s['value']}" for s in product.specifications[:15])
             lines.append(f"- Specifications: {specs}.")
+        if getattr(product, "benefits", None):
+            lines.append(f"- Benefits for the customer: {'; '.join(product.benefits[:8])}.")
+        if getattr(product, "target_audience", None):
+            lines.append(f"- Meant for: {'; '.join(product.target_audience[:6])}.")
         if product.limitations:
             lines.append(f"- Limitations: {'; '.join(product.limitations[:8])}.")
+        if getattr(product, "terms", None):
+            lines.append(f"- Terms and conditions: {'; '.join(product.terms[:6])}.")
         if related_names:
             lines.append(f"- Related products: {', '.join(related_names)}.")
     sheet.text = "\n".join(lines)
