@@ -26,6 +26,12 @@ from app.ai.prompts import VERIFICATION_RESPONSE
 
 # Said when nothing else of a reply could be used (it only put pressure on the customer).
 LEFT_OUT_RESPONSE = "I understand, that's completely fine."
+# The same two fixed answers for a customer who speaks Roman Urdu.
+LEFT_OUT_RESPONSE_UR = "Main samajhta hoon, bilkul koi baat nahi."
+VERIFICATION_RESPONSE_UR = (
+    "Is baare mein abhi mere paas tasdeeq shuda maloomat nahi hai, is liye main andaza nahi lagaunga. "
+    "Hamari team isay confirm karegi. Kya main aap ki kisi aur cheez mein madad kar sakta hoon?"
+)
 
 # --- text cleanup -------------------------------------------------------------
 
@@ -70,7 +76,8 @@ def split_sentences(text: str) -> list[str]:
 
 _NEGATION = re.compile(
     r"\b(?:not|no|never|can't|cannot|can not|don't|do not|won't|unable|haven't|have not|"
-    r"isn't|aren't|wouldn't|couldn't|unsure|verify|verified|confirm whether|check whether)\b",
+    r"isn't|aren't|wouldn't|couldn't|unsure|verify|verified|confirm whether|check whether"
+    r"|nahi|nahin|bina|baghair|tasdeeq|confirm karna|check karna|maloom nahi)\b",
     re.I,
 )
 
@@ -91,7 +98,8 @@ _UNVERIFIED_ONLY = {
 _PERCENT_OFF = re.compile(r"\b(?:\d+(?:\.\d+)?\s?%|\d+(?:\.\d+)?\s?percent)\s+(?:off|discount)\b", re.I)
 _DISCOUNT_PROMISE = re.compile(
     r"\b(?:i|we)(?:'ll| will| can| could)\s+(?:give|offer|get)\s+you\s+(?:a\s+|an\s+)?"
-    r"(?:special\s+|exclusive\s+)?(?:discount|deal|special price|promo|coupon)",
+    r"(?:special\s+|exclusive\s+)?(?:discount|deal|special price|promo|coupon)"
+    r"|\b(?:discount|riyayat)\s+(?:de\s+(?:denge|dunga|doonga|sakta|sakte|dete)|mil\s+(?:jayega|jayegi)|milega|milegi)\b",
     re.I,
 )
 
@@ -107,7 +115,12 @@ _ALWAYS = {
         r"process|confirm|reserve|charge|refund)\b"
         r"|\b(?:we|our team|they)(?:'ve| have)\s+(?:just\s+)?(?:placed|processed|received|confirmed|shipped|booked)\s+your\b"
         r"|\byour\s+(?:order|purchase|payment)\s+(?:is|will be)\s+(?:now\s+)?(?:on its way|on the way|being processed|shipped|in)\b"
-        r"|\byour\s+order\s+(?:number|id)\s+is\b|\bthank you for your (?:order|purchase)\b",
+        r"|\byour\s+order\s+(?:number|id)\s+is\b|\bthank you for your (?:order|purchase)\b"
+        # Roman Urdu: "maine order kar diya", "main abhi book kar deta hoon", "order place ho gaya".
+        r"|\b(?:maine|main\s+ne|humne|hum\s+ne)\b[^.?!]{0,25}\b(?:order|book|confirm|schedule|reserve|bhej|send|email|"
+        r"message|refund|cancel|call)\w*\s+(?:kar\s+(?:di|diya|dia|diye)|de\s+(?:di|diya)|bhej\s+(?:di|diya))\b"
+        r"|\b(?:main|hum)\b[^.?!]{0,40}?\b(?:book|order|confirm|schedule|reserve)\s+kar\s+(?:deta|deti|dete|dunga|doonga|denge|raha|rahi|rahe)\b"
+        r"|\b(?:order|purchase|payment)\s+(?:place|confirm|process|book)\s+ho\s+(?:gaya|gayi|chuka|chuki)\b",
         re.I,
     ),
 }
@@ -379,12 +392,15 @@ class ResponseShaper:
         facts: VerifiedFacts | None = None,
         unwanted: Callable[[str], str | None] | None = None,
         instead: Callable[[str, str], str | None] | None = None,
+        roman_urdu: bool = False,
     ) -> None:
         """`unwanted` names the reason to leave a sentence out (e.g. a question that was
         already answered). A reply never becomes empty because of it. `instead` may
         give a true sentence to say in its place."""
         self.instead = instead
         self.unwanted = unwanted
+        self._verification = VERIFICATION_RESPONSE_UR if roman_urdu else VERIFICATION_RESPONSE
+        self._left_out_response = LEFT_OUT_RESPONSE_UR if roman_urdu else LEFT_OUT_RESPONSE
         self.left_out: list[str] = []
         self._spare: str | None = None
         self.max_sentences = max_sentences
@@ -412,7 +428,7 @@ class ResponseShaper:
             self.triggered_rules = rules
             self.blocked = sentence[:300]
             self.stopped = True
-            return [VERIFICATION_RESPONSE]
+            return [self._verification]
         if self.unwanted is not None and (why := self.unwanted(sentence)):
             self.left_out.append(why)
             if why not in ("pressure", "unsupported_feature", "unbacked_promise", "selling_when_upset"):
@@ -455,14 +471,14 @@ class ResponseShaper:
             tail = [self._spare]
         text = " ".join(self._emitted)
         if self.triggered_rules:
-            text = f"{text} {VERIFICATION_RESPONSE}".strip()
+            text = f"{text} {self._verification}".strip()
         if not text and self.left_out and "unsupported_feature" not in self.left_out:
-            text = LEFT_OUT_RESPONSE
+            text = self._left_out_response
             tail = [text]
         if not text:
             # The model produced nothing usable (e.g. only markdown or whitespace).
-            text = VERIFICATION_RESPONSE
-            tail = tail or [VERIFICATION_RESPONSE]
+            text = self._verification
+            tail = tail or [self._verification]
             self.triggered_rules = self.triggered_rules or ["empty_response"]
         return tail, PolicyOutcome(
             text=text, triggered_rules=self.triggered_rules, truncated=self.truncated, left_out=self.left_out,

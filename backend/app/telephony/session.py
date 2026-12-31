@@ -31,6 +31,7 @@ from app.realtime.adapters import ConversationBrain, TTSSpeaker
 from app.realtime.engine import VoiceSession
 from app.realtime.ports import BrainReply, SpokenAudio
 from app.realtime.vad import SAMPLE_RATE
+from app.sales.language import Language, conversation_language
 from app.telephony.intents import Intent, accepts_person, detect
 from app.telephony.media import MediaClosedError, MediaStream
 from app.telephony.opening import CallOpening
@@ -54,26 +55,32 @@ class PhraseSpeaker:
         self.available = speaker.available
 
     async def speak(self, text: str, cancel: CancellationToken) -> SpokenAudio:
-        if text in self._cache:
-            self._cache.move_to_end(text)
-            return self._cache[text]
+        key = self._key(text)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
         audio = await self._speaker.speak(text, cancel)
         if text in self._fixed:
-            self._cache[text] = audio
+            self._cache[key] = audio
             while len(self._cache) > self._MAX:
                 self._cache.popitem(last=False)
         return audio
 
     async def stream(self, text: str, cancel: CancellationToken) -> AsyncGenerator[SpokenAudio]:
-        if text in self._cache or text in self._fixed:
+        if self._key(text) in self._cache or text in self._fixed:
             yield await self.speak(text, cancel)
             return
         async with aclosing(self._speaker.stream(text, cancel)) as pieces:
             async for piece in pieces:
                 yield piece
 
-    def cached(self, text: str) -> SpokenAudio | None:
-        return self._cache.get(text)
+    def _key(self, text: str, language: str | None = None) -> str:
+        key = getattr(self._speaker, "key", None)  # test speakers have one voice
+        return key(text, language) if key else text
+
+    def cached(self, text: str, language: str | None = None) -> SpokenAudio | None:
+        """`language`: the recording for a call in that language (Roman Urdu has its own voice)."""
+        return self._cache.get(self._key(text, language))
 
     async def prepare(self, phrase: str) -> None:
         for sentence in split_sentences(phrase) or [phrase]:
@@ -98,6 +105,17 @@ class ControlReplies:
     opted_out: str = "Understood. I've added your number to our do-not-call list. Goodbye."
 
 
+# The same answers for a customer who speaks Roman Urdu.
+ROMAN_URDU_REPLIES = ControlReplies(
+    connecting="Ji zaroor. Main dekhta hoon ke koi colleague aap ki call le sakta hai ya nahi. Baraye meherbani thora intezar kijiye.",
+    nobody=("Maaf kijiye, is call par main aap ko kisi colleague se nahi mila sakta. "
+            "Maine aap ki darkhwast note kar li hai, hamara colleague aap ko call kar lega."),
+    unavailable=("Maaf kijiye, abhi koi colleague call lene ke liye free nahi hai. Maine aap ki darkhwast note kar li hai, "
+                 "colleague aap ko call kar lega. Tab tak kya main aap ki kisi aur cheez mein madad kar sakta hoon?"),
+    opted_out="Ji samajh gaya. Maine aap ka number do-not-call list mein daal diya hai. Khuda hafiz.",
+)
+
+
 class CallBrain:
     """The AI brain, except for the two requests that the system itself must act on."""
 
@@ -114,8 +132,16 @@ class CallBrain:
         on_transfer_unavailable: Callable[[], Awaitable[None]] | None = None,
         opening: CallOpening | None = None,
         on_wrong_person: Callable[[], Awaitable[None]] | None = None,
+        language: Language = Language.ENGLISH,
+        replies_ur: ControlReplies = ROMAN_URDU_REPLIES,
     ) -> None:
         self._brain = brain
+        # The language of the call: where it started, then the customer's (one clear Roman Urdu
+        # message switches to it, two clear English ones switch back).
+        self._start_language = language
+        self.language = language
+        self._heard: list[str] = []
+        self._replies_ur = replies_ur
         self._store = store
         self._can_transfer = can_transfer
         # Asked before promising anything: is a colleague's phone reachable at this moment?
@@ -131,7 +157,19 @@ class CallBrain:
         self._action_message: uuid.UUID | None = None
         self._last_reply = ""
 
+    def _hear(self, text: str) -> None:
+        self._heard.append(text)
+        self.language = conversation_language(self._heard, self._start_language)
+        if self.opening is not None:
+            self.opening.language = self.language
+
     async def reply(
+        self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
+    ) -> BrainReply:
+        self._hear(text)
+        return await self._answer(text, conversation_id, before_commit)
+
+    async def _answer(
         self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
     ) -> BrainReply:
         intent = detect(text) or (Intent.HUMAN if accepts_person(self._last_reply, text) else None)
@@ -147,26 +185,27 @@ class CallBrain:
         if not before_commit():
             raise TurnSupersededError("The turn was withdrawn before it was saved.")
         action: str | None
+        words = self._replies if self.language is Language.ENGLISH else self._replies_ur
         if intent is Intent.STOP_CALLING:
             # Saved before we promise it. If saving fails, the customer hears an error instead.
             await self._on_opt_out()
-            answer, action = self._replies.opted_out, "opted_out"
+            answer, action = words.opted_out, "opted_out"
         elif self._can_transfer and (self._transfer_available is None or await self._transfer_available()):
-            answer, action = self._replies.connecting, "handoff_requested"
+            answer, action = words.connecting, "handoff_requested"
         elif self._can_transfer:
             if self._on_transfer_unavailable is not None:
                 await self._on_transfer_unavailable()
-            answer, action = self._replies.unavailable, None
+            answer, action = words.unavailable, None
         else:
             await self._on_human_unavailable()
-            answer, action = self._replies.nobody, None
+            answer, action = words.nobody, None
         reply = AssistantReply(
             content=answer, model=None, prompt_tokens=None, completion_tokens=None, latency_ms=None,
             finish_reason="call_control", meta={"call_intent": intent.value},
         )
         _, user, assistant = await self._store.append_exchange(conversation_id, text, reply)
         self.action, self._action_message = action, assistant.id
-        return BrainReply(conversation_id, user.id, assistant.id, answer)
+        return BrainReply(conversation_id, user.id, assistant.id, answer, language=self.language.value)
 
     async def _opening(
         self, text: str, conversation_id: uuid.UUID, before_commit: Callable[[], bool]
@@ -193,7 +232,7 @@ class CallBrain:
         if step.action is not None:
             self.action, self._action_message = step.action, assistant.id
         self._last_reply = step.reply
-        return BrainReply(conversation_id, user.id, assistant.id, step.reply)
+        return BrainReply(conversation_id, user.id, assistant.id, step.reply, language=self.opening.language.value)
 
     def _goodbye(self, answered: BrainReply) -> None:
         if answered.end_call and self.action is None:
@@ -203,11 +242,12 @@ class CallBrain:
         self, text: str, conversation_id: uuid.UUID | None, before_commit: Callable[[], bool]
     ) -> AsyncIterator[str | BrainReply]:
         """As `reply`, sentence by sentence. Requests the system acts on keep their fixed answer."""
+        self._hear(text)
         intent = detect(text) or (Intent.HUMAN if accepts_person(self._last_reply, text) else None)
         opening = self.opening is not None and not self.opening.done
         if (intent is not None or opening) and conversation_id is not None:
             said = await self._opening(text, conversation_id, before_commit) if intent is None else None
-            answered = said or (await self.reply(text, conversation_id, before_commit) if intent is not None else None)
+            answered = said or (await self._answer(text, conversation_id, before_commit) if intent is not None else None)
             if answered is not None:
                 yield answered.text
                 yield answered
@@ -227,6 +267,10 @@ class CallBrain:
             self.action = None  # the customer kept talking; their whole sentence is judged again
         if self.opening is not None and self._opening_undo and self._opening_undo[0] == assistant_message_id:
             self.opening.restore(self._opening_undo[1])  # and the opening hears it again from where it was
+        if self._heard:
+            # Their words come again, joined with what they said next.
+            self._heard.pop()
+            self.language = conversation_language(self._heard, self._start_language)
         await self._brain.discard(conversation_id, user_message_id, assistant_message_id)
 
 
@@ -246,8 +290,10 @@ class CallSession:
         filler: SpokenAudio | None = None,
         filler_after_s: float = 0.0,
         fillers: list[SpokenAudio] | None = None,
+        fillers_by_language: dict[str, list[SpokenAudio]] | None = None,
     ) -> None:
         self.voice = session
+        self._fillers_by_language = {k: v for k, v in (fillers_by_language or {}).items() if v}
         self.stream = stream
         self._brain = brain
         self._filler = filler
@@ -385,7 +431,10 @@ class CallSession:
 
     async def _fill(self) -> None:
         await asyncio.sleep(self._filler_after_s)
-        filler = self._fillers[self._filler_turn % len(self._fillers)]
+        # In the call's language: the brain heard the customer's words before this filler is due.
+        language = self._brain.language.value if self._brain is not None else self.voice.language
+        fillers = self._fillers_by_language.get(language, self._fillers)
+        filler = fillers[self._filler_turn % len(fillers)]
         self._filler_turn += 1
         self._filled_last = True
         self._filler_playing = True

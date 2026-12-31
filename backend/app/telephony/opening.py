@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from app.sales import signals
+from app.sales.language import Language, detect, understood
 
 SourceKind = Literal["inquiry", "returning", "unknown"]
 
@@ -139,6 +140,7 @@ class OpeningTexts:
     assistant: str
     company: str
     business: str = ""  # "car dealership in Lahore"; empty: not said
+    assistant_urdu: str = ""  # the name in Urdu ("Ali"); empty: `assistant`
 
     @classmethod
     def from_settings(cls, settings: Any) -> OpeningTexts:
@@ -146,6 +148,7 @@ class OpeningTexts:
             assistant=settings.ai_assistant_name.strip() or "the assistant",
             company=settings.ai_company_name.strip() or "our company",
             business=getattr(settings, "ai_business_description", "").strip().rstrip("."),
+            assistant_urdu=getattr(settings, "ai_assistant_name_urdu", "").strip(),
         )
 
 
@@ -177,6 +180,9 @@ _BUSY = re.compile(
 _HURRIED = re.compile(r"\b(?:quick(?:ly)?|hurry|in a rush|make it (?:quick|fast|short)|be quick|short of time|no time)\b", re.IGNORECASE)
 
 
+# "Hello?", "Hi", "Assalam o Alaikum": nothing said yet but a greeting.
+_ONLY_GREETING = re.compile(r"^\W*(?:(?:yes|ok|okay)\W+)?(?:hello|hallo|hi|hey)(?:\W+(?:hello|hi|there))*\W*$", re.IGNORECASE)
+
 _FIRST_PERSON = re.compile(r"^(?:i|we)(?:'m| am| are)? (?:need|want|would like|am looking for|are looking for|looking for)\s+|^(?:need|want|looking for)\s+", re.I)
 
 
@@ -187,17 +193,25 @@ def as_mentioned(need: str) -> str:
 
 
 def is_busy(text: str) -> bool:
-    return bool(_BUSY.search(signals.clean(text)))
+    return bool(_BUSY.search(understood(text)))
 
 
 class CallOpening:
     """The fixed start of an outbound call, one customer reply at a time."""
 
-    def __init__(self, profile: CallerProfile, texts: OpeningTexts, *, purpose: str | None = None, recorded: bool = False) -> None:
+    def __init__(
+        self, profile: CallerProfile, texts: OpeningTexts, *, purpose: str | None = None, recorded: bool = False,
+        language: Language = Language.ENGLISH,
+    ) -> None:
         self.profile = profile
         self.texts = texts
         self.purpose = purpose
         self.recorded = recorded
+        # The language John speaks: the call's start language, then the customer's (see `_follow`).
+        self.start_language = language
+        self.language = language
+        # The name John gives, fixed the first time he says it: "Ali" in Urdu, "John" in English.
+        self.name: str | None = None
         self.state: Literal["confirm_name", "good_time", "history", "done"] = "confirm_name" if profile.name else "good_time"
         self.name_confirmed = False
         self._retries = 0
@@ -206,17 +220,44 @@ class CallOpening:
     def done(self) -> bool:
         return self.state == "done"
 
-    def snapshot(self) -> tuple[str, bool, int]:
-        return self.state, self.name_confirmed, self._retries
+    @property
+    def urdu(self) -> bool:
+        return self.language is not Language.ENGLISH
 
-    def restore(self, snap: tuple[str, bool, int]) -> None:
-        self.state, self.name_confirmed, self._retries = snap  # type: ignore[assignment]
+    def snapshot(self) -> tuple[str, bool, int, Language]:
+        return self.state, self.name_confirmed, self._retries, self.language
+
+    def restore(self, snap: tuple[str, bool, int, Language]) -> None:
+        self.state, self.name_confirmed, self._retries, self.language = snap  # type: ignore[assignment]
+
+    def _follow(self, text: str) -> None:
+        """Answer in the customer's language: Roman Urdu at once, back to English only on a call
+        that started in English."""
+        said = detect(text)
+        if said in (Language.ROMAN_URDU, Language.URDU):
+            self.language = Language.ROMAN_URDU
+        elif said is Language.ENGLISH and self.start_language is Language.ENGLISH:
+            self.language = Language.ENGLISH
 
     # --- what John says --------------------------------------------------------------------
+
+    def assistant(self) -> str:
+        """The name John gives: the Urdu name when he first says it in Urdu, then the same name
+        for the rest of the call (a name that changed halfway would confuse the customer)."""
+        if self.name is None:
+            self.name = (self.texts.assistant_urdu if self.urdu else "") or self.texts.assistant
+        return self.name
 
     def contact_reason(self) -> str:
         p = self.profile
         about = p.topic or p.product or "our products"
+        if self.urdu:
+            about = p.topic or p.product or "hamari products"
+            if p.source == "inquiry":
+                return f"Aap ne haal hi mein humse {about} ke baare mein poocha tha."
+            if p.source == "returning":
+                return "Aap pehle bhi humse rabta kar chuke hain."
+            return f"Main {about} ke silsile mein call kar raha hoon."
         if p.source == "inquiry":
             return f"You recently asked us about {about}."
         if p.source == "returning":
@@ -225,8 +266,17 @@ class CallOpening:
 
     def introduction(self, *, greet_by_name: bool) -> str:
         t = self.texts
+        if self.urdu:
+            hello = f"Assalam o Alaikum {self.profile.first_name}," if greet_by_name and self.profile.first_name else "Assalam o Alaikum,"
+            # Short on the phone: who (an AI), why, the way out, one question. The business
+            # description is in English in the settings, so it is left to the conversation.
+            parts = [f"{hello} main {t.company} se {self.assistant()} hoon, AI assistant.", self.contact_reason()]
+            if self.recorded:
+                parts.append("Yeh call record ho rahi hai.")
+            parts.append("Calls na chahein to bata dijiye. Kya abhi baat ho sakti hai?")
+            return " ".join(parts)
         hello = f"Hi {self.profile.first_name}, this is" if greet_by_name and self.profile.first_name else "Hello, this is"
-        parts = [f"{hello} {t.assistant}, an AI assistant from {t.company}."]
+        parts = [f"{hello} {self.assistant()}, an AI assistant from {t.company}."]
         if t.business:
             parts.append(f"We're a {t.business}.")
         parts.append(self.contact_reason())
@@ -238,44 +288,76 @@ class CallOpening:
     def first_line(self) -> str:
         """Said when the customer picks up."""
         if self.profile.name:
+            if self.urdu:
+                return f"Assalam o Alaikum! Kya meri baat {self.profile.name} se ho rahi hai?"
             return f"Hello, am I speaking with {self.profile.name}?"
         return self.introduction(greet_by_name=False)
 
     def _who(self) -> str:
-        return f"This is {self.texts.assistant}, an AI assistant from {self.texts.company}."
+        if self.urdu:
+            return f"Main {self.assistant()} hoon, {self.texts.company} ka AI assistant."
+        return f"This is {self.assistant()}, an AI assistant from {self.texts.company}."
 
     def quick_introduction(self) -> str:
         """For a customer in a hurry: who we are and why, in two short sentences."""
         p = self.profile
         about = p.topic or p.product or "our products"
         hello = f"Thanks, {p.first_name}. " if p.first_name else ""
+        if self.urdu:
+            hello = f"Shukriya, {p.first_name}. " if p.first_name else ""
+            about = p.topic or p.product or "hamari products"
+            if p.source == "inquiry":
+                ask = f"Aap ne {about} ke baare mein poocha tha: kya abhi mukhtasar details bata doon, ya baad mein call kar loon?"
+            else:
+                ask = f"Kya abhi {about} ke baare mein mukhtasar baat kar loon, ya baad mein call karoon?"
+            return f"{hello}{self._who()} {ask}"
         if p.source == "inquiry":
             ask = f"You asked us about {about}: would you like the key details now, or a call back later?"
         else:
             ask = f"Would you like a quick word about {about} now, or a call back later?"
         return f"{hello}{self._who()} {ask}"
 
+    def _again(self) -> str:
+        """After a bare "Hello?": who we are and why in two short sentences, in new words, so
+        nothing is said twice."""
+        t, p = self.texts, self.profile
+        if self.urdu:
+            about = p.topic or p.product or "hamari products"
+            return (f"Maaf kijiye, shayad awaaz saaf nahi aayi. Main {t.company} se {self.assistant()} bol raha hoon, AI assistant, "
+                    f"{about} ke silsile mein: kya abhi baat ho sakti hai?")
+        about = p.topic or p.product or "our products"
+        return f"Sorry if the line was unclear. It's {self.assistant()} from {t.company}, an AI assistant, calling about {about}: is now a good time?"
+
     def busy_line(self) -> str:
+        if self.urdu:
+            return "Maaf kijiye, aap masroof hain. Hum aap ko kis waqt dobara call karein?"
         return "I'm sorry to catch you at a busy time. When would be a better time for us to call you back?"
 
     def history_line(self) -> str | None:
         if not self.profile.has_history:
             return None
+        if self.urdu:
+            return f"Bohat acha. Pichli dafa aap ne {as_mentioned(self.profile.needs[-1])} ka zikr kiya tha. Kya aap ab bhi dekh rahe hain?"
         return f"Great. Last time you mentioned {as_mentioned(self.profile.needs[-1])}. Are you still looking?"
 
     # --- the customer's answer ---------------------------------------------------------------
 
     def handle(self, text: str) -> OpeningStep | None:
         """The fixed reply to this, or None: the sales conversation answers it."""
-        said = signals.clean(text)
+        said = understood(text)
+        self._follow(text)
         if self.state == "confirm_name":
             if _NOT_ME.search(said) or (signals.short_no(said) and not _IS_ME.search(said)):
                 self.state = "done"
+                if self.urdu:
+                    return OpeningStep("Maaf kijiye, zehmat ki. Main apna record theek kar deta hoon. Khuda hafiz.",
+                                       "wrong_person", "wrong_person")
                 return OpeningStep("I'm sorry for the trouble. I'll update our records. Have a good day.", "wrong_person", "wrong_person")
             if _WHO.search(said) and not _IS_ME.search(said):
                 # Say who we are, but nothing about the lead until it is the right person.
-                return OpeningStep(f"This is {self.texts.assistant}, an AI assistant from {self.texts.company}. "
-                                   f"Am I speaking with {self.profile.name}?", "ask_name")
+                ask = (f"Kya meri baat {self.profile.name} se ho rahi hai?" if self.urdu
+                       else f"Am I speaking with {self.profile.name}?")
+                return OpeningStep(f"{self._who()} {ask}", "ask_name")
             if is_busy(said):
                 # Nothing about the lead yet, but who we are and that we are an AI.
                 self.name_confirmed, self.state = True, "done"
@@ -289,8 +371,14 @@ class CallOpening:
                 self.state = "good_time"
                 return OpeningStep(self.introduction(greet_by_name=self.name_confirmed), "intro")
             self._retries += 1
+            if self.urdu:
+                return OpeningStep(f"Maaf kijiye, kya meri baat {self.profile.name} se ho rahi hai?", "ask_name")
             return OpeningStep(f"Sorry, am I speaking with {self.profile.name}?", "ask_name")
         if self.state == "good_time":
+            if _ONLY_GREETING.match(said) and self._retries < 2:
+                # A bare "Hello?" (the line may have been unclear): who we are and why, once more, briefly.
+                self._retries += 2
+                return OpeningStep(self._again(), "intro_again")
             self.state = "done"
             if is_busy(said) or signals.short_no(said):
                 return OpeningStep(self.busy_line(), "busy")
@@ -306,6 +394,8 @@ def profile_context(profile: CallerProfile | None, opening: CallOpening | None) 
     if profile is None:
         return []
     lines: list[str] = []
+    if opening is not None and opening.name and opening.name != opening.texts.assistant:
+        lines.append(f"- In this call your name is {opening.name}: you introduced yourself so. Keep it.")
     if opening is not None and opening.texts.business:
         lines.append(f"- Your company is a {opening.texts.business}.")
     if profile.first_name and (opening is None or opening.name_confirmed or opening.state == "confirm_name"):

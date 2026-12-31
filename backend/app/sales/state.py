@@ -13,6 +13,7 @@ from typing import Any, Protocol
 
 from app.sales import signals
 from app.sales.playbook import Objection, Playbook, Stage
+from app.sales.language import understood
 from app.sales.signals import Budget
 from app.telephony.intents import Intent, accepts_person, detect
 
@@ -141,7 +142,7 @@ class _Reader:
             self._discuss(*primary)
 
     def customer(self, message: Any) -> None:
-        s, text = self.s, message.content
+        s, text = self.s, understood(message.content or "")
         said = Evidence(message.sequence, _quote(text))
         s.customer_turns += 1
         s.open_objections, s.changed_requirements = [], False
@@ -194,7 +195,9 @@ class _Reader:
             s.needs = [replace(n, replaced=True) for n in s.needs]
             # The earlier choice belonged to the earlier wishes.
             s.purchase_intent = s.selected = None
-        s.needs += [NeedItem(n.kind, Evidence(message.sequence, n.quote)) for n in new_needs]
+        # Roman Urdu was read through its English hints; the CRM keeps the customer's own words.
+        own_words = text != signals.clean(message.content or "")
+        s.needs += [NeedItem(n.kind, Evidence(message.sequence, said.quote if own_words else n.quote)) for n in new_needs]
         if b := signals.budget(text, asked="budget" in self.last_topics):
             s.changed_requirements = s.changed_requirements or (s.budget is not None and s.budget != b)
             if b.currency is None and s.budget is not None:

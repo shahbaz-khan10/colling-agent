@@ -35,7 +35,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 import numpy as np
@@ -122,6 +122,9 @@ class EngineConfig:
     silence_goodbye_text: str = ""  # said before a session ends because the customer stayed silent
     unclear_again_text: str = ""  # said when the customer is unclear again after being asked once
     max_message_s: float = 120.0  # cap on audio joined into one customer message
+    # The fixed words above in other languages, e.g. {"roman_ur": {"reprompt_text": "..."}}: used
+    # once a reply says the call is in that language; any other language uses the words above.
+    texts_by_language: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def from_settings(cls, s: Settings) -> EngineConfig:
@@ -209,6 +212,8 @@ class VoiceSession:
         session_id: uuid.UUID | None = None,
     ) -> None:
         self.config = config
+        self._base_config = config
+        self.language = "en"  # the call's language, from the latest reply that named one
         self.session_id = session_id or uuid.uuid4()
         self.conversation_id = conversation_id
         self.state = State.IDLE
@@ -483,8 +488,14 @@ class VoiceSession:
                 "chars": len(text),
                 "parts": turn.parts,
                 "low_confidence": transcript.low_confidence,
+                "speaker_similarity": transcript.speaker_similarity,
+                "other_speaker": transcript.other_speaker,
             },
         )
+        if not text and transcript.other_speaker:
+            self._emit("ignored", turn=turn.number, reason="other_speaker")
+            self._log("other_speaker", turn.number, data={"similarity": transcript.speaker_similarity})
+            return self._finish_turn(turn)
         if not text:
             self._emit("ignored", turn=turn.number, reason="no_words")
             self._log("no_words", turn.number)
@@ -547,6 +558,7 @@ class VoiceSession:
             message = getattr(exc, "message", "The AI could not answer.")
             return await self._fail(turn, code, message, cfg.ai_error_text)
         turn.reply = reply
+        self.use_language(reply.language)
         llm_ms = round((time.perf_counter() - llm_started) * 1000, 1)
         turn.metrics["llm_ms"] = llm_ms
         if self.conversation_id is None:
@@ -638,9 +650,20 @@ class VoiceSession:
 
         await self._speak(turn, sentences())
 
+    def use_language(self, language: str | None) -> None:
+        """Say the fixed words (re-prompt, "say that again", goodbye) in the call's language."""
+        if not language or language == self.language:
+            return
+        self.language = language
+        texts = self._base_config.texts_by_language.get(language, {})
+        base = self._base_config
+        fixed = ("reprompt_text", "error_text", "ai_error_text", "clarify_text", "silence_goodbye_text", "unclear_again_text")
+        self.config = replace(self.config, **{k: texts.get(k, getattr(base, k)) for k in fixed})
+
     def _reply_saved(self, turn: _Turn, reply: BrainReply, llm_started: float) -> None:
         """A streamed reply was saved: the same bookkeeping as a reply written in one go."""
         turn.reply = reply
+        self.use_language(reply.language)
         llm_ms = round((time.perf_counter() - llm_started) * 1000, 1)
         turn.metrics["llm_ms"] = llm_ms
         if self.conversation_id is None:

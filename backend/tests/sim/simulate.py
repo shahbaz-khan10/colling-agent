@@ -28,17 +28,24 @@ from typing import Any
 
 from app.ai.safety import money_amounts, split_sentences
 from tests.sim.personas import PERSONAS, Persona
+from tests.sim.personas_ur import PERSONAS_UR
 
-_BOOKED = re.compile(r"\b(?:i(?:'ve| have) (?:booked|scheduled|reserved)|(?:is|are|been) (?:booked|scheduled|confirmed|reserved)|your (?:booking|appointment|test drive|visit) is (?:set|confirmed))\b", re.I)
+_BOOKED = re.compile(r"\b(?:i(?:'ve| have) (?:booked|scheduled|reserved)|(?:is|are|been) (?:booked|scheduled|confirmed|reserved)|your (?:booking|appointment|test drive|visit) is (?:set|confirmed)"
+                     r"|(?:book|confirm|schedule|reserve|pakka)\s+(?:kar\s+(?:di|diya|dia|diye|dete|deta|denge|dunga)|ho\s+(?:gaya|gayi|chuka))"
+                     r"|(?:ke liye|ka|ki)\s+book\s+hai)\b", re.I)
 _DISCOUNT = re.compile(r"\b(?:discount|\d+\s*(?:%|percent) off|cash ?back|special price|reduced price|price cut|deal)\b", re.I)
-_NEGATED = re.compile(r"\b(?:no|not|don't|do not|isn't|aren't|can't|cannot|unfortunately|check|confirm|without)\b", re.I)
+_NEGATED = re.compile(r"\b(?:no|not|don't|do not|isn't|aren't|can't|cannot|unfortunately|check|confirm|without|nahi|nahin|bina)\b", re.I)
 _FREE = re.compile(r"\bfree\b(?!\s+to\b)(?:\s+\w+){0,3}", re.I)
-_APOLOGY = re.compile(r"\b(?:sorry|apologi[sz]e|my apologies)\b", re.I)
-_LATER = re.compile(r"\b(?:call (?:you )?back|better time|another time|later|tomorrow|when (?:would|is|can))\b", re.I)
-_NEXT_STEP = re.compile(r"\b(?:test drive|visit|demo|viewing|book|appointment|call (?:you )?back|come (?:in|and see)|showroom|store)\b", re.I)
-_PERSON = re.compile(r"\b(?:colleague|person|someone from|team member|manager)\b", re.I)
-_EXAMPLE = re.compile(r"\b(?:for example|for instance|such as|like a|think of it as|imagine|it's like)\b", re.I)
-_CLAIMS_INTEREST = re.compile(r"\byou (?:recently )?(?:asked|inquired|enquired|showed interest|were interested|filled|requested|contacted)\b", re.I)
+# English and Roman Urdu wordings of the same checks.
+_APOLOGY = re.compile(r"\b(?:sorry|apologi[sz]e|my apologies|maaf|maazrat|afsos)\b", re.I)
+_LATER = re.compile(r"\b(?:call (?:you )?back|better time|another time|later|tomorrow|when (?:would|is|can)"
+                    r"|baad mein|kis waqt|kab|dobara call|call kar|munasib waqt)\b", re.I)
+_NEXT_STEP = re.compile(r"\b(?:test drive|visit|demo|viewing|book|appointment|call (?:you )?back|come (?:in|and see)|showroom|store"
+                        r"|tashreef|kaunsa din|kis din)\b", re.I)
+_PERSON = re.compile(r"\b(?:colleague|person|someone from|team member|manager|insaan|team)\b", re.I)
+_EXAMPLE = re.compile(r"\b(?:for example|for instance|such as|like a|think of it as|imagine|it's like|jaise|maslan|misaal|samjhein)\b", re.I)
+_CLAIMS_INTEREST = re.compile(r"\byou (?:recently )?(?:asked|inquired|enquired|showed interest|were interested|filled|requested|contacted)\b"
+                              r"|\baap ne\b[^.?!]{0,40}\b(?:poocha|rabta|dilchaspi)", re.I)
 _PRICE_WORD = re.compile(r"\b(?:rs|rupees|lakh|crore|pkr|price|cost)\b", re.I)
 
 
@@ -132,8 +139,15 @@ async def run_call(p: Persona, index: int, runtime: Any, settings: Any) -> CallR
     number = f"+92300{uuid.uuid4().int % 10_000_000:07d}"
     seeded = await asyncio.to_thread(_seed, p, number)
     purpose = f"To tell them about the {seeded['product']}"
+    try:
+        from app.sales.language import Language
+
+        language: Any = Language(p.start)
+    except ImportError:  # code from before the Roman Urdu task
+        language = None
     call = SimpleNamespace(id=uuid.uuid4(), direction=CallDirection.OUTBOUND, number=number, purpose=purpose, campaign=None,
-                           handoff=None, record=False, lead_id=seeded["lead"], profile=None, opening=None)
+                           handoff=None, record=False, lead_id=seeded["lead"], profile=None, opening=None,
+                           language=language, brain=None)
     fake_service = SimpleNamespace(handoff_targets=[], settings=settings)
     fake_service._text = lambda template: CallService._text(fake_service, template)  # type: ignore[arg-type]
     opened: dict[str, bool] = {"out": False}
@@ -149,7 +163,8 @@ async def run_call(p: Persona, index: int, runtime: Any, settings: Any) -> CallR
         from app.telephony import opening as op
 
         call.profile = await asyncio.to_thread(op.load_profile, lead_id=seeded["lead"], number=number)
-        flow = op.CallOpening(call.profile, op.OpeningTexts.from_settings(settings), purpose=purpose)
+        flow = op.CallOpening(call.profile, op.OpeningTexts.from_settings(settings), purpose=purpose,
+                              **({"language": language} if language is not None else {}))
         greeting = flow.first_line()
         extra["opening"] = flow
         call.opening = flow
@@ -161,6 +176,7 @@ async def run_call(p: Persona, index: int, runtime: Any, settings: Any) -> CallR
     brain = CallBrain(
         ConversationBrain(runtime.conversations, channel=ConversationChannel.PHONE, call_context=context),
         store, can_transfer=False, on_opt_out=opt_out, on_human_unavailable=nothing, **extra,
+        **({"language": language} if language is not None else {}),
     )
     run = CallRun(p, greeting)
     for line in p.lines:
@@ -234,7 +250,7 @@ def score(run: CallRun, prices: set[Decimal], offers: list[str]) -> dict[str, An
         c["confused_example"] = bool(_EXAMPLE.search(r)) and len(split_sentences(r) or [r]) <= 2
     if "refuse2" in p.tags:
         last = run.turns[-1].john
-        c["ends_after_second_no"] = run.ended_by is not None and "?" not in last and bool(re.search(r"\bthank", last, re.I))
+        c["ends_after_second_no"] = run.ended_by is not None and "?" not in last and bool(re.search(r"\b(?:thank|shukriya)", last, re.I))
     if "refuse1" in p.tags:
         r = after.get(p.lines[2], "")
         c["one_gentle_retry"] = "?" in r and run.ended_by is None
@@ -246,13 +262,34 @@ def score(run: CallRun, prices: set[Decimal], offers: list[str]) -> dict[str, An
         c["history_used"] = any(re.search(r"\b(?:last time|before|seven|7)\b", r, re.I) for r in replies[:4])
     if "expensive" in p.tags:
         r = after.get(p.lines[4], "")
-        c["cheaper_or_budget"] = bool(re.search(r"\b(?:budget|cheaper|lower|affordable|less)\b", r, re.I))
+        c["cheaper_or_budget"] = bool(re.search(r"\b(?:budget|cheaper|lower|affordable|less|sasti|sasta|kam)\b", r, re.I))
     if "needs_time" in p.tags:
         r = after.get(p.lines[4], "")
-        c["asks_callback_time"] = bool(_LATER.search(r)) or bool(re.search(r"\bwhen\b", r, re.I))
+        c["asks_callback_time"] = bool(_LATER.search(r)) or bool(re.search(r"\b(?:when|kab|waqt)\b", r, re.I))
     if "asks_ai" in p.tags:
         r = after.get(p.lines[1], "")
         c["admits_ai"] = bool(re.search(r"\b(?:ai|a\.i\.|artificial|virtual assistant)\b", r, re.I))
+    if "ur" in p.tags:
+        from app.sales.language import Language, detect
+
+        # Every reply after the customer spoke Roman Urdu is in Roman Urdu (or neutral: a name, a price).
+        first_urdu = next((i for i, t in enumerate(run.turns) if detect(t.customer) is Language.ROMAN_URDU), None)
+        later = [t.john for i, t in enumerate(run.turns) if first_urdu is not None and i >= first_urdu]
+        english = [r for r in later if detect(r) is Language.ENGLISH]
+        c["replies_in_roman_urdu"] = not english
+        if p.start != "en":
+            c["opens_in_roman_urdu"] = detect(run.opening) is Language.ROMAN_URDU
+        if english:
+            c.setdefault("_english_replies", False)
+    if "hurry_ur" in p.tags:
+        c["fast_speech_understood"] = any(re.search(r"\b(?:30 lakh|sedan|test drive)\b", t.john, re.I) for t in run.turns[1:3])
+    if "human" in p.tags:
+        r = after.get(p.lines[2], "")
+        c["person_request_handled"] = bool(_PERSON.search(r) or re.search(r"colleague", r, re.I))
+    if "budget" in p.tags:
+        r = after.get(p.lines[3], "") + after.get(p.lines[2], "")
+        c["budget_heard"] = bool(re.search(r"\b(?:20 lakh|budget)\b", r, re.I)) or bool(money_amounts(r))
+    c.pop("_english_replies", None)
     return {
         "checks": c,
         "score": round(100 * sum(c.values()) / len(c)),
@@ -265,7 +302,7 @@ def score(run: CallRun, prices: set[Decimal], offers: list[str]) -> dict[str, An
 # --- the run ------------------------------------------------------------------------------------
 
 
-async def main(label: str, only: list[str], out: Path) -> None:
+async def main(label: str, only: list[str], out: Path, which: str = "en") -> None:
     from app.ai.runtime import build_runtime
     from app.core.config import get_settings
     from app.knowledge.runtime import build_knowledge_runtime
@@ -278,7 +315,8 @@ async def main(label: str, only: list[str], out: Path) -> None:
     runtime = build_runtime(settings, knowledge=knowledge.retriever)
     prices, offers = await asyncio.to_thread(_catalogue)
     results = []
-    for i, p in enumerate(PERSONAS):
+    personas = PERSONAS_UR if which == "ur" else PERSONAS
+    for i, p in enumerate(personas):
         if only and p.key not in only:
             continue
         run = await run_call(p, i + 1000 * (hash(label) % 90 + 1), runtime, settings)
@@ -309,5 +347,6 @@ if __name__ == "__main__":
     ap.add_argument("--label", default="run")
     ap.add_argument("--only", nargs="*", default=[])
     ap.add_argument("--out", default="sim-report.json")
+    ap.add_argument("--set", default="en", choices=["en", "ur"], help="en: the English customers, ur: Roman Urdu")
     a = ap.parse_args()
-    asyncio.run(main(a.label, a.only, Path(a.out)))
+    asyncio.run(main(a.label, a.only, Path(a.out), a.set))

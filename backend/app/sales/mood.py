@@ -14,6 +14,8 @@ import enum
 import re
 from collections.abc import Sequence
 
+from app.sales.language import understood
+
 
 class Mood(str, enum.Enum):
     NEUTRAL = "neutral"
@@ -50,6 +52,7 @@ _INTERESTED = re.compile(
 
 def detect(text: str, earlier: Sequence[str] = ()) -> Mood:
     """`earlier`: the customer's previous messages, newest last."""
+    text, earlier = understood(text), [understood(e) for e in earlier]
     # Anger lasts: once upset in this call, no selling until they show interest again.
     if _ANGRY.search(text) or (any(_ANGRY.search(e) for e in earlier[-3:]) and not _INTERESTED.search(text)):
         return Mood.ANGRY

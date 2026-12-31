@@ -16,11 +16,12 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.ai.services import ConversationService
-from app.core.config import Settings
+from app.core.config import _REPO_ROOT, Settings
 from app.core.exceptions import AppError, ConflictError
 from app.core.hours import is_open
 from app.core.logging import get_logger
@@ -32,7 +33,9 @@ from app.realtime.ports import SpokenAudio
 from app.realtime.runtime import RealtimeRuntime
 from app.realtime.schemas import ComponentStatus
 from app.stt.service import STTService
+from app.stt.speaker import SpeakerLock, SpeakerModel
 from app.sales.insights import NothingToAnalyzeError, analyze
+from app.sales.language import Language
 from app.sales.store import AssessmentNotFoundError
 from app.telephony.numbers import callable_number, dial_target, normalize, split_list
 from app.telephony.providers.base import (
@@ -58,7 +61,8 @@ from app.telephony.opening import (
     note_wrong_person,
     profile_context,
 )
-from app.telephony.session import CallBrain, CallSession, ControlReplies, PhraseSpeaker
+from app.telephony import roman_urdu
+from app.telephony.session import ROMAN_URDU_REPLIES, CallBrain, CallSession, ControlReplies, PhraseSpeaker
 from app.telephony.store import CallStore, DuplicateCallError
 from app.tts.service import TTSService
 
@@ -102,6 +106,7 @@ class Engine:
     tts: TTSService
     realtime: RealtimeRuntime
     components: Callable[[], Awaitable[dict[str, ComponentStatus]]]
+    tts_urdu: TTSService | None = None  # Kokoro, for calls in Roman Urdu
 
 
 @dataclass
@@ -115,6 +120,8 @@ class ActiveCall:
     campaign: dict[str, Any] | None = None  # purpose, audience and sales strategy of its campaign
     profile: CallerProfile | None = None  # what the CRM knows about the customer (outbound)
     opening: CallOpening | None = None  # the fixed start of an outbound call
+    language: Language = Language.ENGLISH  # the language the call starts in (AI_CALL_LANGUAGE)
+    brain: CallBrain | None = None  # follows the customer's language during the call
     status: CallStatus = CallStatus.QUEUED
     conversation_id: uuid.UUID | None = None
     answered_at: float | None = None
@@ -142,6 +149,7 @@ class CallService:
         self._end_grace_s = end_grace_s
         self.calls: dict[uuid.UUID, ActiveCall] = {}
         self._place_lock = asyncio.Lock()
+        self._speaker_model: SpeakerModel | None = None  # loaded for the first call that needs it
         self._tasks: set[asyncio.Task[Any]] = set()
         self._phrases: dict[str, OrderedDict[str, SpokenAudio]] = {}
         self._fixed: set[str] = set()
@@ -188,22 +196,46 @@ class CallService:
         if not task.cancelled() and (exc := task.exception()) is not None:
             logger.error("A telephony task failed", exc_info=exc)
 
+    def _speaker_lock(self) -> SpeakerLock | None:
+        """This call's lock on its customer's voice (TELEPHONY_SPEAKER_LOCK), or None."""
+        s = self.settings
+        if s.telephony_speaker_lock == "off":
+            return None
+        if self._speaker_model is None:
+            path = Path(s.speaker_model_path)
+            self._speaker_model = SpeakerModel(path if path.is_absolute() else _REPO_ROOT / path)
+        if not self._speaker_model.available():
+            logger.warning("Speaker lock is on but the model is missing", extra={"path": str(self._speaker_model.model_path)})
+            return None
+        return SpeakerLock(self._speaker_model, threshold=s.speaker_lock_threshold)
+
     # --- spoken texts -------------------------------------------------------------------------
 
-    def _text(self, template: str) -> str:
+    def _text(self, template: str, language: Language = Language.ENGLISH) -> str:
         s = self.settings
+        name = s.ai_assistant_name.strip()
+        if language is not Language.ENGLISH:
+            name = s.ai_assistant_name_urdu.strip() or name  # "Ali" when he speaks Urdu
         return template.replace("{company}", s.ai_company_name.strip() or "our company").replace(
-            "{assistant}", s.ai_assistant_name.strip() or "the assistant"
+            "{assistant}", name or "the assistant"
         )
 
-    def greeting(self, direction: CallDirection, *, recorded: bool = False) -> str:
+    def greeting(self, direction: CallDirection, *, recorded: bool = False, language: Language = Language.ENGLISH) -> str:
         s = self.settings
+        if language is not Language.ENGLISH:
+            return self._text(roman_urdu.GREETING, language) + (roman_urdu.RECORDED if recorded else "")
         template = s.telephony_outbound_greeting if direction is CallDirection.OUTBOUND else s.telephony_inbound_greeting
         return self._text(template) + (" This call is recorded." if recorded else "")
 
-    def _speaker(self, voice: str | None) -> PhraseSpeaker:
+    def _speaker(self, voice: str | None, language_for: Callable[[], str] | None = None) -> PhraseSpeaker:
+        """`language_for`: the call's language now; Roman Urdu is spoken by the Urdu voice."""
         key = (voice or self.settings.tts_default_voice).lower()
-        speaker = TTSSpeaker(self._engine().tts, voice=voice, speed=None, available=True)
+        engine = self._engine()
+        speaker = TTSSpeaker(
+            engine.tts, voice=voice, speed=None, available=True,
+            urdu=engine.tts_urdu, language_for=language_for,
+            urdu_voice=self.settings.tts_urdu_voice or (engine.tts_urdu.voices()[0].id if engine.tts_urdu else None),
+        )
         return PhraseSpeaker(speaker, self._phrases.setdefault(key, OrderedDict()), self._fixed)
 
     def _filler_texts(self) -> list[str]:
@@ -221,10 +253,16 @@ class CallService:
         phrases += [_TRANSFER_FAILED_LINE, _RESUMED_LINE, s.conv_reprompt_text, s.conv_error_text, s.conv_ai_error_text]
         if s.telephony_business_hours:
             phrases.append(self._text(s.telephony_closed_message))
-        speaker = self._speaker(None)
-        for phrase in phrases:
+        # Roman Urdu, in its own voice: any call can switch to it, and fillers are only played once ready.
+        u = ROMAN_URDU_REPLIES
+        urdu = [*roman_urdu.FILLERS, *roman_urdu.ENGINE_TEXTS.values(), u.connecting, u.nobody, u.unavailable, u.opted_out]
+        urdu += [roman_urdu.TRANSFER_FAILED_LINE, roman_urdu.RESUMED_LINE]
+        if s.ai_call_language != "en":
+            urdu.append(self.greeting(CallDirection.OUTBOUND, language=Language(s.ai_call_language)))
+        speaker, speaker_ur = self._speaker(None), self._speaker(None, lambda: Language.ROMAN_URDU.value)
+        for spoken_by, phrase in [*((speaker, p) for p in phrases), *((speaker_ur, p) for p in urdu)]:
             try:
-                await speaker.prepare(phrase)
+                await spoken_by.prepare(phrase)
             except AppError as exc:
                 logger.warning("Could not prepare a phrase: %s", exc.message)
                 return
@@ -321,14 +359,17 @@ class CallService:
                 s.telephony_recording_enabled and self.provider.capabilities.recording and req.consent.recording
             )
             call = ActiveCall(
-                row.id, CallDirection.OUTBOUND, number, purpose=purpose, voice=req.voice, record=record, campaign=campaign
+                row.id, CallDirection.OUTBOUND, number, purpose=purpose, voice=req.voice, record=record, campaign=campaign,
+                language=Language(s.ai_call_language),
             )
             if req.lead_id is not None:
                 # A call to a lead (from the CRM or a campaign): the personal opening, and what we know of them.
                 # A number dialled by hand keeps the general greeting.
                 call.profile = await asyncio.to_thread(load_profile, lead_id=req.lead_id)
                 if call.profile.lead_id is not None:
-                    call.opening = CallOpening(call.profile, OpeningTexts.from_settings(s), purpose=purpose, recorded=record)
+                    call.opening = CallOpening(
+                        call.profile, OpeningTexts.from_settings(s), purpose=purpose, recorded=record, language=call.language
+                    )
             self.calls[call.id] = call
         logger.info("Outbound call created", extra={"call_id": str(call.id)})
         self._warm_model()
@@ -339,8 +380,9 @@ class CallService:
         s = self.settings
         try:
             # The greeting must be ready before anyone picks up.
-            greeting = call.opening.first_line() if call.opening else self.greeting(call.direction, recorded=call.record)
-            await asyncio.wait_for(self._speaker(call.voice).prepare(greeting), timeout=_PREPARE_TIMEOUT_S)
+            greeting = call.opening.first_line() if call.opening else self.greeting(call.direction, recorded=call.record, language=call.language)
+            spoken_by = self._speaker(call.voice, lambda: call.language.value)
+            await asyncio.wait_for(spoken_by.prepare(greeting), timeout=_PREPARE_TIMEOUT_S)
             async with call.lock:
                 if call.ended:
                     return
@@ -380,7 +422,7 @@ class CallService:
                         call, CallStatus.IN_PROGRESS,
                         handoff_status=HandoffStatus.FAILED, handoff_reason=event.reason[:300],
                     )
-                    self._talk(call, _TRANSFER_FAILED_LINE)
+                    self._talk(call, self._in_language(call, _TRANSFER_FAILED_LINE, roman_urdu.TRANSFER_FAILED_LINE))
         if isinstance(event, CallEnded):
             await self._finalize(call, event.outcome, event.reason)
 
@@ -442,7 +484,7 @@ class CallService:
         call.conversation_id = conversation.id
         await self._set(call, CallStatus.IN_PROGRESS, answered_at=datetime.now(UTC), conversation_id=conversation.id)
         call.timer = self._spawn(self._limit_duration(call))
-        first_line = call.opening.first_line() if call.opening else self.greeting(call.direction, recorded=call.record)
+        first_line = call.opening.first_line() if call.opening else self.greeting(call.direction, recorded=call.record, language=call.language)
         self._talk(call, opening or first_line, end_after=end_after, first=True)
 
     async def _limit_duration(self, call: ActiveCall) -> None:
@@ -476,8 +518,12 @@ class CallService:
                 ),
                 opening=call.opening,
                 on_wrong_person=lambda: self._wrong_person(call),
+                language=call.brain.language if call.brain is not None else call.language,
             )
-            speaker = self._speaker(call.voice)
+            call.brain = brain
+            speaker = self._speaker(
+                call.voice, lambda: (call.brain.language if call.brain is not None else call.language).value
+            )
             voice = VoiceSession(
                 config=replace(
                     engine.realtime.engine_config,
@@ -487,6 +533,7 @@ class CallService:
                     silence_timeout_s=self.settings.telephony_silence_timeout_s,
                     silence_goodbye_text=self.settings.telephony_silence_goodbye,
                     unclear_again_text=self.settings.telephony_unclear_again_text,
+                    texts_by_language={Language.ROMAN_URDU.value: roman_urdu.ENGINE_TEXTS},
                     endpoint=replace(
                         engine.realtime.engine_config.endpoint,
                         end_silence_ms=self.settings.telephony_end_silence_ms,
@@ -495,19 +542,28 @@ class CallService:
                     ),
                 ),
                 detector=engine.realtime.detector_factory(),
-                transcriber=STTTranscriber(engine.stt),
+                # A call in Roman Urdu may listen in another language (TELEPHONY_STT_LANGUAGE_URDU).
+                transcriber=STTTranscriber(engine.stt, language_for=lambda: (
+                    self.settings.telephony_stt_language_urdu or None
+                ) if brain.language is not Language.ENGLISH else None,
+                    speaker_lock=self._speaker_lock(), other_speaker=self.settings.telephony_speaker_lock),
                 brain=brain,
                 speaker=speaker,
                 events=engine.realtime.events,
                 conversation_id=call.conversation_id,
                 session_id=call.id,
             )
+            voice.use_language(brain.language.value)  # a call that starts in Roman Urdu re-prompts in it too
             filler_ms = self.settings.telephony_filler_after_ms
             fillers = [speaker.cached(t) for t in self._filler_texts()] if filler_ms else []
+            fillers_ur = [
+                f for t in roman_urdu.FILLERS if filler_ms and (f := speaker.cached(t, Language.ROMAN_URDU.value)) is not None
+            ]
             session = CallSession(
                 voice, stream, brain=brain,
                 filler=next((f for f in fillers if f is not None), None),
                 fillers=[f for f in fillers if f is not None],
+                fillers_by_language={Language.ROMAN_URDU.value: fillers_ur},
                 filler_after_s=filler_ms / 1000,
             )
         except Exception as exc:  # noqa: BLE001
@@ -558,6 +614,11 @@ class CallService:
             await self._finalize(call, Outcome.COMPLETED, reason)
             self.provider.release(call.id)
 
+    @staticmethod
+    def _in_language(call: ActiveCall, english: str, urdu: str) -> str:
+        language = call.brain.language if call.brain is not None else call.language
+        return english if language is Language.ENGLISH else urdu
+
     def _context(self, call: ActiveCall) -> str:
         lines = [
             "- You called the customer." if call.direction is CallDirection.OUTBOUND else "- The customer called us.",
@@ -577,6 +638,8 @@ class CallService:
                          "clearly upset with you, and at most once in the call. Otherwise keep helping them yourself.")
         if call.handoff is HandoffStatus.FAILED:
             lines.append("- No colleague could answer just now. Do not offer it again.")
+        if call.language is not Language.ENGLISH:
+            lines.append(f"- Call language: {call.language.value}")
         return "\n".join(lines)
 
     async def _wrong_person(self, call: ActiveCall) -> None:
@@ -661,7 +724,7 @@ class CallService:
                 raise CallStateError("This call is not on hold.")
             await self.provider.resume(call.id)
             await self._set(call, CallStatus.IN_PROGRESS)
-            self._talk(call, _RESUMED_LINE)
+            self._talk(call, self._in_language(call, _RESUMED_LINE, roman_urdu.RESUMED_LINE))
 
     async def transfer(self, call_id: uuid.UUID, target: str | None, *, stopped: bool = False) -> None:
         """Ring a colleague. Success is only recorded when the provider confirms that they answered."""

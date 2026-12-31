@@ -52,6 +52,7 @@ def build_telephony_runtime(
             conversations=app.state.ai.conversations,
             stt=app.state.stt.service,
             tts=app.state.tts.service,
+            tts_urdu=app.state.tts.urdu,
             realtime=app.state.realtime,
             components=lambda: component_status(app),
         )

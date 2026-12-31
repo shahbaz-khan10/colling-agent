@@ -14,10 +14,16 @@ from pydantic import BaseModel
 
 from app.ai.safety import split_sentences
 
-_THANKS = re.compile(r"\b(?:thank|thanks|sorry|please|appreciate|of course|happy to|glad|great question)\b", re.I)
+# English and Roman Urdu: John is never marked down for answering in the customer's language.
+_THANKS = re.compile(
+    r"\b(?:thank|thanks|sorry|please|appreciate|of course|happy to|glad|great question"
+    r"|shukriya|meherbani|maaf kijiye|maazrat|ji zaroor|ji bilkul|baraye meherbani|khushi)\b",
+    re.I,
+)
 _NEXT_STEP = re.compile(
     r"\b(?:test ?drive|visit|demo|viewing|appointment|book|call (?:you )?back|come (?:in|and see)|showroom|"
-    r"which day|what time|shall i (?:book|pass))\b",
+    r"which day|what time|shall i (?:book|pass)"
+    r"|kaunsa din|kaun sa din|kis din|kis waqt|kitne baje|dobara call|call kar (?:loon|lein|sakta)|tashreef)\b",
     re.I,
 )
 _FACT_RULES = ("unsupported_feature",)

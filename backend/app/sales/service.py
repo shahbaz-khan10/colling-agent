@@ -22,7 +22,8 @@ from app.ai.safety import money_amounts, split_sentences
 from app.knowledge.facts import FactSheet, money, spoken_money
 from app.sales import signals
 from app.sales.advisor import Advice, SalesAdvisor
-from app.sales.closing import CLAIMS_BOOKING, FAILED, ClosingConfig, next_step, read_closing
+from app.sales.language import Language, conversation_language, understood
+from app.sales.closing import CLAIMS_BOOKING, FAILED, FAILED_UR, ClosingConfig, next_step, read_closing
 from app.sales.strategies import Strategies, Strategy
 from app.sales.mood import ADVICE as MOOD_ADVICE
 from app.sales.mood import Mood
@@ -37,17 +38,21 @@ logger = get_logger("app.sales")
 # "I will not call you again" is true only once the number is blocked, which only the customer's request does.
 _NO_MORE_CALLS = re.compile(
     r"\b(?:won'?t|will not|will never|never|not going to|no longer)\s+(?:\w+\s+)?(?:call|contact|bother|phone|ring)"
-    r"|\b(?:stop|quit)\s+(?:calling|contacting|bothering)\b|\bremove (?:you|your number)\b",
+    r"|\b(?:stop|quit)\s+(?:calling|contacting|bothering)\b|\bremove (?:you|your number)\b"
+    r"|\b(?:dobara|aainda|phir\s+kabhi|kabhi)\b[^.?!]{0,15}\b(?:call|phone|tang|pareshan)\b[^.?!]{0,10}\bnahi\b"
+    r"|\bnumber\s+(?:hata|nikal)\s+(?:diya|denge|dunga|doonga)\b",
     re.IGNORECASE,
 )
 # The greeting already says it is an AI; saying it again sounds robotic unless the customer asks.
 _SAYS_AI = re.compile(
     r"\b(?:i am|i'm|as|i'm just|i am just)\s+(?:only\s+)?(?:an?\s+)?(?:\w+\s+){0,2}"
     r"(?:ai|a\.i\.|artificial intelligence|automated (?:system|assistant)|virtual assistant|bot|robot|computer program)\b"
-    r"|\bnot a (?:real )?(?:human|person)\b",
+    r"|\bnot a (?:real )?(?:human|person)\b"
+    r"|\bmain\b[^.?!]{0,20}\b(?:ai|a\.i\.|robot|bot)\b[^.?!]{0,20}\bhoon\b",
     re.IGNORECASE,
 )
 _CAMPAIGN_STRATEGY = re.compile(r"Campaign sales strategy: ([a-z0-9_]{2,40})")
+_CALL_LANGUAGE = re.compile(r"Call language: (en|roman_ur)\b")
 _ASKS_WHO = re.compile(
     r"\b(?:human|robot|bot|real person|machine|computer|recording|recorded|ai|a\.i\.|artificial|automated|who (?:is|are) (?:this|you))\b",
     re.IGNORECASE,
@@ -60,6 +65,34 @@ HUMAN_REPLY = (
 OFFER_RULE = ("- Mention an offer only if the catalogue lists it. Without one, never talk about discounts; "
               "if asked, say you will check with the team.")
 GOODBYE = "I completely understand. Thank you for your time, and have a wonderful day."
+# The same fixed words in Roman Urdu, for a customer who speaks it.
+HUMAN_REPLY_UR = (
+    "Ji bilkul. Maine note kar liya hai ke aap kisi insaan se baat karna chahte hain, ab main sales ki baat nahi karunga. "
+    "Kya unke liye koi baat note kar loon?"
+)
+GOODBYE_UR = "Main bilkul samajhta hoon. Aap ke waqt ka bohat shukriya, aap ka din acha guzre."
+LANGUAGE_RULE = {
+    Language.ROMAN_URDU: (
+        "- Language: the customer speaks Roman Urdu. Reply only in simple, everyday Roman Urdu (Urdu in English letters), "
+        "the way a polite Pakistani salesperson talks on the phone, for example: \"Bilkul! Aap ka budget kitna hai?\" "
+        "Keep product names and numbers as they are and say prices in rupees (lakh, hazar). "
+        "No Hindi words (say lafz, not shabd; shukriya, not dhanyavaad; sawal, not prashn; madad, not sahayata; "
+        "waqt, not samay; maloomat, not jankari), no Urdu script, no word-for-word English translations."
+    ),
+    Language.URDU: (
+        "- Language: the customer speaks Urdu. Reply only in simple, everyday Roman Urdu (Urdu in English letters), "
+        "for example: \"Bilkul! Aap ka budget kitna hai?\" Keep product names and numbers as they are. "
+        "No Urdu script, no Hindi words (say lafz, not shabd; shukriya, not dhanyavaad; madad, not sahayata)."
+    ),
+}
+
+
+def human_reply(language: Language) -> str:
+    return HUMAN_REPLY if language is Language.ENGLISH else HUMAN_REPLY_UR
+
+
+def goodbye_words(language: Language) -> str:
+    return GOODBYE if language is Language.ENGLISH else GOODBYE_UR
 
 # The six stages of a call, as the prompt names them; the sales stage decides which one it is.
 CALL_STAGES = {
@@ -124,7 +157,7 @@ class FeatureCheck:
         want wants customer option better comfortable quality""".split()
     )
     # "has no ear hooks", "doesn't have the ear hooks": the negation comes just before.
-    _NEGATED = re.compile(r"\b(?:not|no|never|without|lacks?|unlike|isn't|aren't|doesn't|don't)\b(?:\W+\w+){0,5}\W*$", re.I)
+    _NEGATED = re.compile(r"\b(?:not|no|never|without|lacks?|unlike|isn't|aren't|doesn't|don't|nahi|nahin|bina|baghair)\b(?:\W+\w+){0,5}\W*$", re.I)
 
     def __init__(self, sheets: Sequence[FactSheet], find: NameFinder, customer: str) -> None:
         """`customer`: everything the customer said."""
@@ -157,7 +190,11 @@ class FeatureCheck:
         found = {int(n) if n.isdigit() else self._NUMBERS[n.lower()] for n in self._SEATS.findall(text)}
         return found | {int(n) for n in self._SEATS_LISTED.findall(text)}
 
+    # How long a battery lasts, in other words ("30 hours on a single charge"): not a feature.
+    _BATTERY_LIFE = re.compile(r"\b(?:on\s+)?(?:a\s+)?(?:single|one|full)\s+charge\b", re.I)
+
     def wrong(self, sentence: str) -> bool:
+        sentence = self._BATTERY_LIFE.sub(" ", sentence)
         named = [pid for pid, _ in self._find(sentence)]
         if named:
             self._about = named[0] if len(named) == 1 else None
@@ -168,7 +205,13 @@ class FeatureCheck:
         said_seats, listed = self._seat_counts(sentence), self._seat_counts(sheet.text)
         if said_seats and listed and not said_seats <= listed:
             return True  # "seven seats" for a five-seat car
-        others = set().union(*(words for pid, words in self._sheets.items() if pid != self._about))
+        # Only products of the same kind: "engine" in a sentence about headphones is not a
+        # car's feature credited to them (a category-less product is compared with all).
+        kind = (sheet.category or "").strip().lower()
+        others = set().union(*(
+            words for pid, words in self._sheets.items()
+            if pid != self._about and (not kind or not self._facts[pid].category or self._facts[pid].category.strip().lower() == kind)
+        ))
         foreign = self._stems(sentence) & (others - own - self._said)
         return any(
             self._stem(m.group()) in foreign and not self._NEGATED.search(sentence[: m.start()])
@@ -235,7 +278,7 @@ class TurnPlan:
 class SalesService:
     def __init__(
         self, *, store: SalesStore, playbook: Playbook, advisor: SalesAdvisor | None, default_currency: str,
-        closing: ClosingConfig | None = None,
+        closing: ClosingConfig | None = None, start_language: Language = Language.ENGLISH,
     ) -> None:
         self.store = store
         self.playbook = playbook
@@ -243,6 +286,7 @@ class SalesService:
         self.default_currency = default_currency
         self.closing = closing
         self.strategies = Strategies(playbook.strategies)
+        self.start_language = start_language
         self._locks: weakref.WeakValueDictionary[uuid.UUID, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def _names(self) -> NameFinder:
@@ -276,6 +320,8 @@ class SalesService:
         said = f"{said} {self.playbook.next_step} {self.playbook.after_no}"
         earlier = [m.content for m in history if str(getattr(m, "role", "")).endswith(("user", "USER"))]
         mood = detect_mood(text, earlier)
+        start = Language(m.group(1)) if focus and (m := _CALL_LANGUAGE.search(focus)) else self.start_language
+        language = conversation_language([*earlier, text], start)
         name = m.group(1) if focus and (m := _NAME_IN_CONTEXT.search(focus)) else None
         goodbye = self._goodbye(state, stage, history, text)
         plan = TurnPlan(
@@ -285,12 +331,16 @@ class SalesService:
             snippets=shown,
             features=FeatureCheck(sheets, names, said),
             persuading=persuading(state, self.playbook),
-            asked_who=bool(_ASKS_WHO.search(text)),
-            guidance=self.guidance(state, stage, advice.fit, strategy, mood)
-            + (f'\n- The call ends after this reply. Say only: "{GOODBYE}"' if goodbye and stage is not Stage.DECLINED else ""),
+            asked_who=bool(_ASKS_WHO.search(understood(text))),
+            guidance=self._in_language(
+                self.guidance(state, stage, advice.fit, strategy, mood)
+                + (f'\n- The call ends after this reply. Say only: "{GOODBYE}"' if goodbye and stage is not Stage.DECLINED else ""),
+                language,
+            ),
             budget=state.budget.amount if state.budget else None,
-            reply=HUMAN_REPLY if just_asked else None,
+            reply=human_reply(language) if just_asked else None,
             meta={"stage": stage.value, "call_stage": CALL_STAGES.get(stage, "discovery"), "mood": mood.value,
+                  "language": language.value,
                   "score": result.total, "suggested_products": advice.suggested, "strategy": strategy.id}
             | ({"end_call": True} if goodbye and not just_asked else {}),
             said_before=said_before(history),
@@ -305,6 +355,13 @@ class SalesService:
             await self._close(plan, [*history, current], conversation_id, strategy)
         return plan
 
+    @staticmethod
+    def _in_language(guidance: str, language: Language) -> str:
+        """The stage rules, with the reply language: English rules stay exactly as they were."""
+        if language is Language.ENGLISH:
+            return guidance
+        return guidance.replace(f'"{GOODBYE}"', f'"{GOODBYE_UR}"') + "\n" + LANGUAGE_RULE[language]
+
     def _goodbye(self, s: SalesState, stage: Stage, history: Sequence[MessageLike], text: str = "") -> str | None:
         """When to thank them and end the call: after the last no the playbook accepts, or when
         the next step is saved and they have nothing more to ask."""
@@ -317,6 +374,7 @@ class SalesService:
         if stage is Stage.DECLINED and refusals(s) > self.playbook.attempts_after_no:
             return GOODBYE
         done = (sales.get("closing") or {}).get("step") in ("callback_saved", "booked", "requested")
+        text = understood(text)
         if done and "?" not in text and len(text.split()) <= 8 and (
             signals.says_yes(text) or signals.short_no(text) or _NOTHING_ELSE.search(text)
         ):
@@ -359,7 +417,8 @@ class SalesService:
         def taken(start: datetime) -> int:
             return sum(1 for t in times if start <= t < start + timedelta(hours=1))
 
-        step = next_step(c, cfg, product, taken, now, visit=strategy.visit, team=strategy.team)
+        urdu = plan.meta.get("language") in (Language.ROMAN_URDU.value, Language.URDU.value)
+        step = next_step(c, cfg, product, taken, now, visit=strategy.visit, team=strategy.team, urdu=urdu)
         if c.booked:
             plan.guidance += (f"\n- A {c.booked.get('label') or 'visit'} is already {c.booked['status']} for {c.booked['when']}. "
                               "Do not offer or book another one; ask if there is anything else.")
@@ -379,7 +438,7 @@ class SalesService:
                 plan.booked = True
             except Exception:
                 logger.exception("The booking could not be saved", extra={"conversation_id": str(conversation_id)})
-                step.reply, step.step = FAILED, "failed"
+                step.reply, step.step = (FAILED_UR if urdu else FAILED), "failed"
         plan.reply = step.reply
         plan.meta["closing"] = {"step": step.step}
 

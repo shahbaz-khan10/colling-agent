@@ -22,6 +22,9 @@ class Transcript:
     low_confidence: bool = False
     # Too unsure to act on: the engine asks the customer to repeat instead of answering.
     unclear: bool = False
+    # Not the call's customer (another voice in the room); see app.stt.speaker.
+    other_speaker: bool = False
+    speaker_similarity: float | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ class BrainReply:
     model: str | None = None
     latency_ms: float | None = None
     end_call: bool = False  # the reply says goodbye: end the call once it was heard
+    language: str | None = None  # the language of the reply ("en", "roman_ur"); None: not known
 
 
 @dataclass(frozen=True)

@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from app.core.hours import parse_weekly_hours
 from app.sales import signals
+from app.sales.language import understood
 
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
 _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -136,6 +137,20 @@ def say_when(day: date, at: time | None, today: date) -> str:
     return f"{when} at {clock} {'pm' if at.hour >= 12 else 'am'}"
 
 
+_DAYS_UR = ("peer", "mangal", "budh", "jumeraat", "juma", "hafta", "itwaar")
+
+
+def say_when_ur(day: date, at: time | None, today: date) -> str:
+    """As `say_when`, in Roman Urdu: "kal shaam 5 baje", "juma, 1 January dopehar 3 baje"."""
+    when = "aaj" if day == today else "kal" if day == today + timedelta(days=1) else f"{_DAYS_UR[day.weekday()]}, {day.day} {_MONTHS[day.month - 1].capitalize()}"
+    if at is None:
+        return when
+    hour = at.hour % 12 or 12
+    clock = f"{hour}:{at.minute:02d}" if at.minute else f"{hour}"
+    period = "subah" if at.hour < 12 else "dopehar" if at.hour < 16 else "shaam" if at.hour < 19 else "raat"
+    return f"{when} {period} {clock} baje"
+
+
 # --- what the conversation says about the closing ------------------------------------------
 
 
@@ -169,7 +184,7 @@ def read_closing(messages: list[Any], today: date) -> Closing:
     c = Closing()
     for m in messages:
         role = str(getattr(getattr(m, "role", ""), "value", getattr(m, "role", "")))
-        text = signals.clean(m.content or "")
+        text = understood(m.content or "") if role == "user" else signals.clean(m.content or "")
         if role == "assistant":
             step = _closing_meta(m)
             c.last_step = step.get("step")
@@ -251,7 +266,7 @@ def describe_hours(cfg: ClosingConfig) -> str:
 
 def next_step(
     c: Closing, cfg: ClosingConfig, product: str | None, taken: Any, now: datetime | None = None,
-    *, visit: str | None = None, team: str = "our sales team",
+    *, visit: str | None = None, team: str = "our sales team", urdu: bool = False,
 ) -> Step | None:
     """`taken(start: datetime) -> int`: visits already booked in the hour starting then.
     `visit`: what this product's visit is called (test drive, demo); None: callbacks only."""
@@ -260,6 +275,8 @@ def next_step(
     label = cfg.label or visit
     of = "for" if label and any(w in label for w in ("class", "lesson", "consultation", "call")) else "of"
     what = (f"{label} {of} the {product}" if product else label) or ""
+    if urdu:
+        return _next_step_ur(c, cfg, product, taken, now, label=label, team=team)
 
     if c.busy and not c.booked:
         return Step("callback_when", "I'm sorry to catch you at a busy time. When would be a better time for us to call you back?")
@@ -310,6 +327,69 @@ def next_step(
     return Step(status, reply, book={"kind": "visit", "label": label, "status": status, "starts_at": starts, "when_text": when})
 
 
+def _next_step_ur(
+    c: Closing, cfg: ClosingConfig, product: str | None, taken: Any, now: datetime, *, label: str | None, team: str,
+) -> Step | None:
+    """`next_step` for a customer who speaks Roman Urdu: the same steps, the same checks."""
+    today = now.date()
+    what = (f"{product} ka {label}" if product else label) or ""
+    help_more = "Kya main aap ki kisi aur cheez mein madad kar sakta hoon?"
+    if c.busy and not c.booked:
+        return Step("callback_when", "Maaf kijiye, aap masroof hain. Hum aap ko kis waqt dobara call karein?")
+    if c.callback and not c.callback_saved and not c.booked:
+        if c.callback_day is None and c.callback_at is None:
+            return Step("callback_when", "Ji zaroor. Hamara colleague aap ko kis waqt call kare?")
+        day = c.callback_day or today
+        when = say_when_ur(day, c.callback_at, today)
+        starts = datetime.combine(day, c.callback_at or time(10, 0), now.tzinfo) if c.callback_at or c.callback_day else None
+        return Step(
+            "callback_saved", f"Shukriya. Maine {when} call back ki darkhwast team ko de di hai. {help_more}",
+            book={"kind": "callback", "status": "requested", "starts_at": starts, "when_text": say_when(day, c.callback_at, today)},
+        )
+    if not label or c.booked or not c.wanted or c.visit_declined:
+        return None
+    hours = describe_hours(cfg)
+    if c.day is None:
+        tail = f" Hum {hours} available hain." if hours else ""
+        again = "Koi baat nahi. " if c.rejected_summary else "Bohat acha. "
+        first, second = (_ur_day(d) for d in two_days(cfg, today))
+        return Step("ask_day", f"{again}{label} ke liye aap ko kaunsa din behtar lagega, {first} ya {second}?{tail}")
+    if c.at is None:
+        lead = "exact kitne baje" if c.vague_time else "kis waqt"
+        return Step("ask_time", f"{say_when_ur(c.day, None, today)} {lead} aap ke liye theek rahega?")
+    starts = datetime.combine(c.day, c.at, now.tzinfo)
+    when = say_when_ur(c.day, c.at, today)
+    if starts <= now + timedelta(minutes=30):
+        return Step("ask_day", "Yeh waqt guzar chuka hai ya bohat qareeb hai. Koi aur din aur waqt bata dein?")
+    if hours:
+        if not _open_at(cfg, c.day, c.at):
+            return Step("ask_time", f"Maaf kijiye, {team} {hours} available hoti hai. In auqaat mein kaunsa waqt theek rahega?")
+        if taken(starts) >= cfg.slots_per_hour:
+            free = _next_free(cfg, starts, taken)
+            offer = f" Kya {say_when_ur(free.date(), free.time(), today)} chal jayega?" if free else " Koi aur din bata dein?"
+            return Step("ask_time", f"Maaf kijiye, {when} ka waqt poora book hai.{offer}")
+    if not c.confirmed:
+        ask = "Kya main book kar doon?" if hours else f"Kya main yeh darkhwast {team} ko de doon?"
+        return Step("confirm", f"To yeh {what} {when} ke liye hai. {ask}", book=None)
+    status = "booked" if hours else "requested"
+    if status == "booked":
+        reply = f"Ho gaya. Aap ka {what} {when} ke liye book hai. Hamari team aap ka intezar karegi. {help_more}"
+    else:
+        reply = (f"Shukriya. Maine {when} {what} ki darkhwast {team} ko de di hai, woh waqt confirm karne ke liye "
+                 f"aap ko call karenge. {help_more}")
+    return Step(status, reply, book={"kind": "visit", "label": label, "status": status, "starts_at": starts,
+                                     "when_text": say_when(c.day, c.at, today)})
+
+
+def _ur_day(day: str) -> str:
+    """A day from `two_days` ("tomorrow", "Monday") in Roman Urdu."""
+    if day == "tomorrow":
+        return "kal"
+    if day == "the day after":
+        return "parson"
+    return _DAYS_UR[_DAYS.index(day.lower())] if day.lower() in _DAYS else day
+
+
 def two_days(cfg: ClosingConfig, today: date) -> tuple[str, str]:
     """The next two days the team works (from tomorrow), as spoken: a choice of two is easier
     to answer than "which day?". Without opening hours, any day but Sunday."""
@@ -335,10 +415,14 @@ def _next_free(cfg: ClosingConfig, start: datetime, taken: Any) -> datetime | No
 
 FAILED = ("I'm sorry, I couldn't save that just now. I've noted your request, and a colleague will call you back "
           "to arrange it. Is there anything else I can help you with?")
+FAILED_UR = ("Maaf kijiye, main abhi yeh save nahi kar saka. Maine aap ki darkhwast note kar li hai, hamara colleague "
+             "aap ko call karke time tay kar lega. Kya main aap ki kisi aur cheez mein madad kar sakta hoon?")
 
 # A sentence of the model's own that claims a booking or a callback was arranged.
 CLAIMS_BOOKING = re.compile(
     r"\b(?:i'?ve|i have|we'?ve|we have|it'?s|it is|is|has been|have been|all)\s+(?:now\s+)?(?:booked|scheduled|confirmed|reserved|arranged|set up)\b"
-    r"|\byour (?:test ?drive|appointment|visit|call ?back) (?:is|has been) (?:booked|scheduled|confirmed|set)\b",
+    r"|\byour (?:test ?drive|appointment|visit|call ?back) (?:is|has been) (?:booked|scheduled|confirmed|set)\b"
+    # Roman Urdu: "maine book kar diya hai", "aap ka test drive confirm ho gaya".
+    r"|\b(?:book|schedule|confirm|reserve|arrange|set|pakka)\s+(?:kar\s+(?:di|diya|dia|diye|li|liya|chuka|chuki)|ho\s+(?:gaya|gayi|gai|chuka|chuki))\b",
     re.IGNORECASE,
 )

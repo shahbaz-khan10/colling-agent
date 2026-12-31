@@ -351,6 +351,21 @@ def test_a_feature_of_another_product_is_caught() -> None:
     assert wrong("The PulseFit is fine if you sweat.") == [False]  # the customer's own word
 
 
+def test_a_word_from_another_kind_of_product_is_not_a_borrowed_feature() -> None:
+    sheets = [
+        FactSheet(A[0], A[1], "PRODUCT: AeroRun\n- Features: Active noise cancelling.", category="Audio"),
+        FactSheet(B[0], B[1], "PRODUCT: PulseFit\n- Features: 1.3 litre engine; ear hooks.", category="Cars"),
+        FactSheet("c", "Studio", "PRODUCT: Studio\n- Features: ear hooks.", category="audio"),
+    ]
+    check = FeatureCheck(sheets, names, "")
+    assert not check.wrong("The AeroRun blocks out engine sound with active noise cancelling.")  # a car's word
+    assert check.wrong("The AeroRun has ear hooks.")  # still caught: another audio product has them
+    fast = FactSheet("d", "Pod", "PRODUCT: Pod\n- Features: fast charging.", category="Audio")
+    check = FeatureCheck([*sheets, fast], names, "")
+    assert not check.wrong("The AeroRun lasts 30 hours on a single charge.")  # battery life, in other words
+    assert check.wrong("The AeroRun has fast charging.")  # another product's feature
+
+
 def test_saying_yes_to_a_person_is_a_request() -> None:
     offer = "The team completes the order. Would you like to speak with a person now?"
     assert accepts_person(offer, "Yes, please") and accepts_person(offer, "Sure")

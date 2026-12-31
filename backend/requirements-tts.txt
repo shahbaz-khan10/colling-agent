@@ -15,3 +15,9 @@ librosa==1.0.1
 soundfile==0.14.0
 sox==1.5.0
 einops==0.8.2
+
+# Voices for calls in Roman Urdu (see app/tts/providers): Kokoro-82M runs locally on the CPU
+# (model files in models/tts/kokoro-v1.0); edge-tts reaches the free, keyless (unofficial)
+# Pakistani Urdu voices. Azure, the official route, needs only httpx (already installed).
+kokoro-onnx==0.7.0
+edge-tts==7.4.3

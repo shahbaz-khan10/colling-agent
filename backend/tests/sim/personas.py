@@ -27,6 +27,7 @@ class Persona:
     lines: list[str]
     tags: set[str] = field(default_factory=set)
     history: dict[str, Any] | None = None  # an earlier call: {"need": "...", "budget": 0}
+    start: str = "en"  # the language the call starts in ("en", "roman_ur")
 
 
 PERSONAS: list[Persona] = [

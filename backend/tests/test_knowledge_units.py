@@ -337,6 +337,13 @@ def test_products_are_found_by_name_sku_or_distinctive_word() -> None:
     assert index.named_products("do you sell pro headphones") == []  # generic words only
 
 
+def test_a_describing_word_in_a_product_name_does_not_name_it() -> None:
+    names = ["Demo Motors Family 7-Seater MPV", "Demo Motors Breeze 1.0 Hatchback"]
+    aliases = product_aliases(names[0], None, names)
+    assert "family" not in aliases  # "good for family trips" is not about the MPV
+    assert "breeze" in product_aliases(names[1], None, names)
+
+
 def test_keyword_search_works_without_embeddings() -> None:
     hits = _index().search("noise cancelling headphones", None, limit=5, min_score=0.5)
     assert len(hits) == 1 and "StudioMax" in hits[0].chunk.text and hits[0].vector_score is None

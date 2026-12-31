@@ -340,16 +340,20 @@ def timeline(text: str, *, asked: bool = False) -> str | None:
 # --- the AI's own questions ------------------------------------------------------------------
 
 _TOPICS: dict[str, re.Pattern[str]] = {
-    "budget": _re(r"\bwhat\b[^?]{0,25}\bbudget\b|\b(?:have|is there|got|share|tell me)\b[^?]{0,20}\bbudget\b|\bbudget (?:in mind|range)\b|\b(?:price range|(?:looking|want|like|plan\w*) to spend|how much (?:\w+ ){0,5}spend)\b"),
+    "budget": _re(r"\bbudget\b[^?]{0,20}\b(?:kitna|kya|kitni)\b|\b(?:kitna|kitne)\b[^?]{0,20}\b(?:kharch|budget)\b|\bkitne tak\b|\bwhat\b[^?]{0,25}\bbudget\b|\b(?:have|is there|got|share|tell me)\b[^?]{0,20}\bbudget\b|\bbudget (?:in mind|range)\b|\b(?:price range|(?:looking|want|like|plan\w*) to spend|how much (?:\w+ ){0,5}spend)\b"),
     "needs": _re(
         r"\bwhat (?:\w+ ){0,3}(?:will|do|would|are|is) (?:you|it|they)(?: \w+){0,2} (?:use|using|need|used|looking|want)\b"
         r"|\b(?:use|using|need) (?:it|them|this|these) for\b|\bwhat matters (?:most|the most)\b|\bmost important\b"
         r"|\bwhat (?:kind|type|sort) of (?:product|activit\w+|use)\b|\bwhat are you looking for\b"
+        r"|\bkis (?:liye|kaam|cheez|maqsad|tarah)\b|\bkya (?:dhoond|chahiye|zaroorat)\w*|\bkaisi\b[^?]{0,15}\bchahiye\b"
+        r"|\b(?:zyada|sab se) ahem\b|\bkaun\s?si (?:cheez|baat)\b"
     ),
-    "timeline": _re(r"\b(?:when (?:do|would|are|did) you (?:\w+ )?(?:need|want|plan\w*|like|hop\w*|look\w*)|how soon|by when)\b"),
+    "timeline": _re(r"\bkab tak\b|\bkab (?:lena|chahiye|khareed|leni)\w*|\b(?:when (?:do|would|are|did) you (?:\w+ )?(?:need|want|plan\w*|like|hop\w*|look\w*)|how soon|by when)\b"),
     "confirm": _re(
         r"\b(?:would you like to|do you want to|shall (?:we|i)|ready to|want me to|interested in)\b[^?]{0,40}"
         r"\b(?:order|buy|go ahead|go with|purchase|take|proceed|book|booking|reserve|test[- ]drive|visit|come (?:in|by|to))\b"
+        r"|\b(?:test\s*drive|visit|appointment|demo|book|order|showroom)\b[^?]{0,30}"
+        r"\b(?:karna|lena|karwana|chahenge|pasand karenge|chahte|karenge|aayenge|aana)\b"
     ),
 }
 
@@ -373,6 +377,8 @@ _PRESSURE = _re(
     r"\b(?:act (?:now|fast|quickly)|don't miss|miss out|limited[- ]time|(?:only|just) (?:for )?today|today only|last chance|hurry|"
     r"before it's too late|you(?:'ll| will) regret|won't last|selling (?:out )?fast|running out fast|once in a lifetime|"
     r"you (?:must|have to|need to|should really) (?:buy|order|decide)|everyone (?:is|else is) buying|"
+    r"(?:abhi|aaj hi) (?:faisla|order|book) (?:karein|kar lein|kijiye|kar lo)|mauqa (?:hath se|kho)\w*|sirf aaj|aakhri mauqa|"
+    r"pachtayenge|pachtaoge|sab (?:log )?khareed rahe|"
     r"are you sure you (?:don't|do not) want|you'd be (?:crazy|foolish|silly)|why not just (?:buy|take|get) it)\b"
 )
 

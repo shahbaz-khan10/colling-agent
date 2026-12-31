@@ -161,7 +161,8 @@ class VectorIndex:
 
 _GENERIC = frozenset(
     """pro plus max mini lite ultra new the and with for edition series model version wireless smart
-    premium basic standard classic plan package service""".split()
+    premium basic standard classic plan package service
+    family city home office school travel comfort sport sports daily urban""".split()
 )
 
 

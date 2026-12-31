@@ -119,6 +119,7 @@ class ConversationService:
         return Persona(
             assistant_name=s.ai_assistant_name.strip(),
             company_name=s.ai_company_name.strip(),
+            assistant_name_urdu=s.ai_assistant_name_urdu.strip(),
             english_variant=s.ai_english_variant,
         )
 
@@ -197,6 +198,7 @@ class ConversationService:
             facts=facts,
             unwanted=plan.unwanted if plan else None,
             instead=plan.instead if plan else None,
+            roman_urdu=bool(plan and plan.meta.get("language") in ("roman_ur", "ur")),
         )
         return _Prepared(conversation, messages, shaper, snippets, knowledge_ms, plan)
 

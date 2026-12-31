@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
@@ -97,10 +97,15 @@ class Settings(BaseSettings):
     # Persona
     # Who the AI says it is. Left empty, the defaults below are used.
     ai_assistant_name: str = Field(default="John", max_length=60)
+    # The name it gives when it introduces itself in Urdu or Roman Urdu. Empty: the name above.
+    ai_assistant_name_urdu: str = Field(default="Ali", max_length=60)
     ai_company_name: str = Field(default="SK Company", max_length=100)
     # Said in the opening of a sales call: "We're a {this}." e.g. "car dealership in Lahore". Empty: not said.
     ai_business_description: str = Field(default="", max_length=120)
     ai_english_variant: Literal["american", "british"] = "american"
+    # The language John starts a call in: "en" English, "roman_ur" Roman Urdu. Either way he follows
+    # the customer: one clear Roman Urdu message switches to it, two clear English ones switch back.
+    ai_call_language: Literal["en", "roman_ur"] = "en"
 
     # --- Speech-to-text (Phase 3) ----------------------------------------------
     stt_provider: Literal["faster_whisper"] = "faster_whisper"
@@ -114,6 +119,9 @@ class Settings(BaseSettings):
     ] = "int8"
     # "auto" = detect the spoken language; otherwise an ISO code such as "en".
     stt_language: str = Field(default="en", min_length=2, max_length=8)
+    # On a phone call in Roman Urdu: the language Whisper listens for instead ("" = STT_LANGUAGE).
+    # "hi" writes spoken Urdu in Devanagari, which is turned into Roman Urdu letter by letter.
+    telephony_stt_language_urdu: str = Field(default="", max_length=8)
     stt_beam_size: int = Field(default=5, ge=1, le=10)
     stt_vad_filter: bool = True
     # A live utterance whose words average below this log-probability is "unclear": the customer is
@@ -168,6 +176,21 @@ class Settings(BaseSettings):
     tts_max_concurrency: int = Field(default=1, ge=1, le=4)
     # Load the model at startup if it is already downloaded (never downloads).
     tts_preload_model: bool = False
+    # The voice for calls in Roman Urdu. "azure": Pakistani Urdu neural voices (cloud, needs
+    # AZURE_SPEECH_KEY/REGION); "edge": the same voices, free and keyless but unofficial;
+    # "kokoro": Kokoro-82M on the CPU (files in TTS_URDU_MODEL_DIR); "auto": Azure when its key
+    # is set, else Edge, else Kokoro; "none": the main TTS reads it. Kokoro, when installed, is
+    # behind Azure and Edge: a sentence they cannot make is spoken by it.
+    tts_urdu_provider: Literal["auto", "omnivoice", "azure", "edge", "kokoro", "none"] = "auto"
+    # "omnivoice": the local OmniVoice server (tools/omnivoice_server.py), one fixed voice "Ali".
+    tts_omnivoice_url: str = Field(default="http://127.0.0.1:8770", max_length=200)
+    # The server says one sentence at a time: at startup the call phrases wait in line for it.
+    tts_omnivoice_timeout_s: float = Field(default=45.0, gt=0, le=300)
+    tts_urdu_model_dir: str = "models/tts/kokoro-v1.0"
+    # "" = the provider's first voice (Azure/Edge: ur-pk-asadneural, Kokoro: hm_omega).
+    tts_urdu_voice: str = Field(default="", max_length=64)
+    azure_speech_key: SecretStr | None = None
+    azure_speech_region: str = Field(default="", max_length=40)
 
     # --- Real-time conversation (Phase 5) ------------------------------------------
     # Voice activity detection (Silero VAD, bundled with faster-whisper).
@@ -203,6 +226,13 @@ class Settings(BaseSettings):
     )
     # When speech recognition is unsure, ask once instead of answering a guess.
     conv_clarify_unclear: bool = True
+    # Phone calls: lock onto the customer's voice and treat other voices in the room (a TV,
+    # another person) as not the customer. "ask": ask if they said something; "ignore": do not
+    # answer them; "off": every voice is the customer. See app.stt.speaker.
+    telephony_speaker_lock: Literal["off", "ask", "ignore"] = "off"
+    # Measured on a real Bluetooth phone call: the customer's own messages scored 0.47-0.67.
+    speaker_lock_threshold: float = Field(default=0.40, ge=0.2, le=0.95)
+    speaker_model_path: str = "models/stt/wespeaker/voxceleb_resnet34_LM.onnx"
     conv_clarify_text: str = Field(
         default="Sorry, I didn't catch that clearly. Could you say it again?", max_length=200
     )
@@ -409,10 +439,12 @@ class Settings(BaseSettings):
         base = base if base.is_absolute() else _REPO_ROOT / base
         return base / self.tts_model
 
-    @field_validator("stt_language")
+    @field_validator("stt_language", "telephony_stt_language_urdu")
     @classmethod
-    def _validate_stt_language(cls, value: str) -> str:
+    def _validate_stt_language(cls, value: str, info: Any) -> str:
         value = value.strip().lower()
+        if info.field_name == "telephony_stt_language_urdu" and value == "":
+            return value
         if value != "auto" and not value.isalpha():
             raise ValueError('must be "auto" or a language code such as "en"')
         return value

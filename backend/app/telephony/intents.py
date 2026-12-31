@@ -7,6 +7,8 @@ from __future__ import annotations
 import enum
 import re
 
+from app.sales.language import understood
+
 
 class Intent(str, enum.Enum):
     HUMAN = "human"
@@ -64,14 +66,14 @@ _YES = re.compile(r"^\W*(?:yes|yeah|yep|sure|okay|ok|please do|of course|definit
 def accepts_person(reply: str, answer: str) -> bool:
     """The AI's last words offered a person, and the customer simply said yes."""
     last = re.split(r"(?<=[.!?])\s+", reply.replace("’", "'").strip())[-1]
-    yes = _YES.match(answer.replace("’", "'"))
+    yes = _YES.match(understood(answer))
     return bool(_OFFERS_PERSON.search(last) and yes and len(yes.group("rest").split()) <= 6 and not re.search(
         r"\b(?:but|no|not|don't|later|first|what|how|when|which)\b", yes.group("rest"), re.IGNORECASE
     ))
 
 
 def detect(text: str) -> Intent | None:
-    text = text.replace("’", "'")
+    text = understood(text)  # Roman Urdu reads as its English hints: "call mat karo" -> "don't call me."
     stop = _STOP.search(text)
     if stop and not _ONLY_A_TIME.search(stop.group("rest") or ""):
         return Intent.STOP_CALLING

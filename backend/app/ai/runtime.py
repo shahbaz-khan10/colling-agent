@@ -21,6 +21,7 @@ from app.knowledge.retriever import ProductKnowledgeRetriever
 from app.sales.advisor import SalesAdvisor
 from app.sales.playbook import load_playbook
 from app.sales.closing import ClosingConfig
+from app.sales.language import Language
 from app.sales.service import SalesService
 from app.sales.store import SalesStore
 
@@ -69,6 +70,7 @@ def build_runtime(
                 label=settings.sales_visit_label, hours=settings.sales_visit_hours,
                 slots_per_hour=settings.sales_visit_slots_per_hour, timezone=settings.telephony_timezone,
             ) if settings.sales_closing_enabled else None,
+            start_language=Language(settings.ai_call_language),
         )
     conversations = ConversationService(
         llm=llm, store=store, knowledge=knowledge or NoKnowledgeRetriever(), settings=settings, sales=sales

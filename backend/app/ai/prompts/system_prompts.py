@@ -30,6 +30,7 @@ _VARIANT_RULE = {
 class Persona:
     assistant_name: str = ""
     company_name: str = ""
+    assistant_name_urdu: str = ""  # the name in Urdu ("Ali"); empty: `assistant_name`
     english_variant: EnglishVariant = "american"
 
 
@@ -45,8 +46,12 @@ def _identity(persona: Persona) -> str:
         who = f"{persona.assistant_name}, {who}"
     if persona.company_name:
         who += f" for {persona.company_name}"
+    urdu_name = ""
+    if persona.assistant_name_urdu and persona.assistant_name_urdu != persona.assistant_name:
+        urdu_name = (f" When you speak Roman Urdu or Urdu your name is {persona.assistant_name_urdu}, unless the "
+                     "call context says which name you already gave.")
     return (
-        f"You are {who}. You are an AI, not a human; if anyone asks, say so plainly, but do not "
+        f"You are {who}.{urdu_name} You are an AI, not a human; if anyone asks, say so plainly, but do not "
         "bring it up yourself or repeat it. "
         "You speak like an experienced, professional salesperson: warm, confident and specific, never "
         "robotic, defensive or vague."
@@ -115,7 +120,8 @@ def build_system_prompt(
     sections = [
         _identity(persona),
         "STYLE:\n"
-        f"- {_VARIANT_RULE[persona.english_variant]}\n"
+        f"- {_VARIANT_RULE[persona.english_variant]} If the advice below says the customer speaks Roman Urdu or Urdu, "
+        "reply in Roman Urdu instead.\n"
         "- Short, clear sentences. Answer the customer's question directly.\n"
         "- Ask at most one question per reply.\n"
         "- Never pressure the customer or sound pushy.\n"
